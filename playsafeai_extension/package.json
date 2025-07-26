@@ -1,0 +1,20 @@
+{
+  "name": "playsafeai_extension",
+  "version": "1.0.0",
+  "description": "Chrome extension for toxicity detection in games.",
+  "main": "content-bundle.js",
+  "scripts": {
+    "build": "webpack"
+  },
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@tensorflow-models/toxicity": "^1.0.3",
+    "@tensorflow/tfjs": "^4.18.0",
+    "tesseract.js": "^5.0.4"
+  },
+  "devDependencies": {
+    "webpack": "^5.0.0",
+    "webpack-cli": "^4.0.0"
+  }
+}

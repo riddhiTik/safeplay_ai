@@ -1,0 +1,16 @@
+numpy
+mss
+easyocr
+opencv-python
+pygetwindow
+torch
+torchvision
+ftfy
+regex
+open_clip_torch
+Pillow
+transformers
+requests
+flask
+flask-cors
+supabase 
