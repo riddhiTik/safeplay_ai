@@ -1,16 +1,24 @@
 {
   "manifest_version": 3,
-  "name": "PlaySafeAI - Toxicity Detector for Chrome Games",
+  "name": "SafePlayAI - Child Safety Monitor",
   "version": "1.0",
-  "description": "Automatically detects toxic text in Chrome games and alerts the user.",
-  "permissions": ["activeTab", "scripting", "notifications"],
+  "description": "Automatically detects toxic, predatory, and inappropriate content in online games and reports to parents.",
+  "permissions": ["activeTab", "scripting", "notifications", "storage"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon128.png",
+      "48": "icon128.png",
+      "128": "icon128.png"
+    }
+  },
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content-bundle.js"],
+      "js": ["content.js"],
       "run_at": "document_idle"
     }
   ],
