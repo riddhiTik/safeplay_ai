@@ -105,16 +105,26 @@ def get_license_key():
                 print(f"Found stored license key: {stored_key[:8]}...")
                 return stored_key
     
-    # Ask user for license key
-    print("\n" + "="*60)
-    print("SafePlayAI OCR Monitor")
-    print("="*60)
-    print("This app requires a valid license key to run.")
-    print("Please enter your license key from the parent dashboard:")
-    
-    while True:
-        license_key = input("License Key: ").strip()
+    # Try to use tkinter for GUI input if available
+    try:
+        import tkinter as tk
+        from tkinter import simpledialog, messagebox
+        
+        # Create a simple GUI window
+        root = tk.Tk()
+        root.withdraw()  # Hide the main window
+        
+        # Show info dialog
+        messagebox.showinfo("SafePlayAI License", 
+                          "This app requires a valid license key to run.\n\n"
+                          "Please enter your license key from the parent dashboard.")
+        
+        # Get license key via dialog
+        license_key = simpledialog.askstring("License Key", 
+                                           "Enter your license key:")
+        
         if license_key:
+            license_key = license_key.strip()
             # Validate the license
             license_manager = LicenseManager(license_key)
             if license_manager.validate_license():
@@ -124,9 +134,41 @@ def get_license_key():
                 print("License key saved for future use")
                 return license_manager
             else:
-                print("Invalid license key. Please try again.")
+                messagebox.showerror("Invalid License", 
+                                   "Invalid license key. Please try again.")
+                return get_license_key()  # Retry
         else:
-            print("Please enter a valid license key.")
+            messagebox.showerror("No License", 
+                               "Please enter a valid license key.")
+            return get_license_key()  # Retry
+            
+    except ImportError:
+        # Fallback to console input if tkinter not available
+        print("\n" + "="*60)
+        print("SafePlayAI OCR Monitor")
+        print("="*60)
+        print("This app requires a valid license key to run.")
+        print("Please enter your license key from the parent dashboard:")
+        
+        while True:
+            try:
+                license_key = input("License Key: ").strip()
+                if license_key:
+                    # Validate the license
+                    license_manager = LicenseManager(license_key)
+                    if license_manager.validate_license():
+                        # Save license key for future use
+                        with open(license_file, 'w') as f:
+                            f.write(license_key)
+                        print("License key saved for future use")
+                        return license_manager
+                    else:
+                        print("Invalid license key. Please try again.")
+                else:
+                    print("Please enter a valid license key.")
+            except (EOFError, KeyboardInterrupt):
+                print("\nLicense key input cancelled.")
+                sys.exit(1)
 
 def send_report(message, categories, screenshot_path, window_title, region, confidence, method, sentiment, timestamp=None):
     """

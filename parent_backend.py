@@ -4,13 +4,15 @@ SafePlayAI Parent Backend Server
 Handles incident reports from OCR app and web extension, stores in Supabase
 """
 
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 from supabase import create_client, Client
 import os
 from datetime import datetime, timedelta
 import logging
 import uuid
+import requests
+import json
 
 # Optional Stripe import - will be None if not available
 try:
@@ -19,6 +21,11 @@ try:
 except ImportError:
     stripe = None
     STRIPE_AVAILABLE = False
+
+# PayPal configuration
+PAYPAL_CLIENT_ID = os.environ.get('PAYPAL_CLIENT_ID', 'your_paypal_client_id')
+PAYPAL_CLIENT_SECRET = os.environ.get('PAYPAL_CLIENT_SECRET', 'your_paypal_client_secret')
+PAYPAL_BASE_URL = 'https://api-m.sandbox.paypal.com' if os.environ.get('PAYPAL_ENVIRONMENT') == 'sandbox' else 'https://api-m.paypal.com'
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -54,6 +61,139 @@ incident_store = []
 def generate_license_key():
     """Generate a unique license key"""
     return f"SAFE-{uuid.uuid4().hex[:8].upper()}-{uuid.uuid4().hex[:8].upper()}"
+
+def get_paypal_access_token():
+    """Get PayPal access token"""
+    try:
+        auth_url = f"{PAYPAL_BASE_URL}/v1/oauth2/token"
+        auth_data = {
+            'grant_type': 'client_credentials'
+        }
+        auth_headers = {
+            'Authorization': f'Basic {PAYPAL_CLIENT_ID}:{PAYPAL_CLIENT_SECRET}',
+            'Content-Type': 'application/x-www-form-urlencoded'
+        }
+        
+        response = requests.post(auth_url, data=auth_data, headers=auth_headers)
+        response.raise_for_status()
+        
+        return response.json()['access_token']
+    except Exception as e:
+        logger.error(f"Error getting PayPal access token: {e}")
+        return None
+
+def create_paypal_order(plan_data, email):
+    """Create a PayPal order"""
+    try:
+        access_token = get_paypal_access_token()
+        if not access_token:
+            raise Exception("Failed to get PayPal access token")
+        
+        order_url = f"{PAYPAL_BASE_URL}/v2/checkout/orders"
+        order_data = {
+            "intent": "CAPTURE",
+            "purchase_units": [
+                {
+                    "amount": {
+                        "currency_code": "USD",
+                        "value": str(plan_data['amount'])
+                    },
+                    "description": f"SafePlayAI {plan_data['planName']}",
+                    "custom_id": plan_data['planId'],
+                    "invoice_id": f"SAFE-{uuid.uuid4().hex[:8].upper()}"
+                }
+            ],
+            "application_context": {
+                "return_url": "https://safeplayai.com/payment-success",
+                "cancel_url": "https://safeplayai.com/payment-cancelled",
+                "brand_name": "SafePlayAI",
+                "landing_page": "LOGIN",
+                "user_action": "PAY_NOW",
+                "shipping_preference": "NO_SHIPPING"
+            }
+        }
+        
+        headers = {
+            'Authorization': f'Bearer {access_token}',
+            'Content-Type': 'application/json'
+        }
+        
+        response = requests.post(order_url, json=order_data, headers=headers)
+        response.raise_for_status()
+        
+        return response.json()
+    except Exception as e:
+        logger.error(f"Error creating PayPal order: {e}")
+        return None
+
+def capture_paypal_payment(order_id):
+    """Capture a PayPal payment"""
+    try:
+        access_token = get_paypal_access_token()
+        if not access_token:
+            raise Exception("Failed to get PayPal access token")
+        
+        capture_url = f"{PAYPAL_BASE_URL}/v2/checkout/orders/{order_id}/capture"
+        headers = {
+            'Authorization': f'Bearer {access_token}',
+            'Content-Type': 'application/json'
+        }
+        
+        response = requests.post(capture_url, headers=headers)
+        response.raise_for_status()
+        
+        return response.json()
+    except Exception as e:
+        logger.error(f"Error capturing PayPal payment: {e}")
+        return None
+
+def validate_payment_amount(plan_id, captured_amount):
+    """Validate that the captured amount matches the expected plan price"""
+    # Define expected prices for each plan
+    plan_prices = {
+        'single-device': 4.99,
+        'dual-device': 7.99,
+        'multi-device': 10.99,
+        'single-device-yearly': 49.90,
+        'dual-device-yearly': 79.90,
+        'multi-device-yearly': 109.90
+    }
+    
+    expected_price = plan_prices.get(plan_id)
+    if expected_price is None:
+        logger.error(f"Unknown plan ID: {plan_id}")
+        return False
+    
+    # Convert captured amount to float for comparison
+    try:
+        captured_float = float(captured_amount)
+        if abs(captured_float - expected_price) > 0.01:  # Allow small rounding differences
+            logger.error(f"Payment amount mismatch: expected ${expected_price}, got ${captured_float}")
+            return False
+        return True
+    except ValueError:
+        logger.error(f"Invalid amount format: {captured_amount}")
+        return False
+
+def check_existing_subscription(email, plan_id):
+    """Check if customer already has an active subscription for this plan"""
+    try:
+        # Query database for existing active subscription
+        result = supabase.table('customers').select('*').eq('email', email).eq('subscription_status', 'active').execute()
+        
+        if result.data:
+            existing_customer = result.data[0]
+            existing_plan = existing_customer.get('plan_type', '')
+            
+            # If they already have the same plan active, prevent duplicate payment
+            if existing_plan == plan_id:
+                logger.warning(f"Customer {email} already has active subscription for plan {plan_id}")
+                return True
+        
+        return False
+    except Exception as e:
+        logger.error(f"Error checking existing subscription: {e}")
+        return False
 
 def create_customer(email, plan_type):
     """Create a new customer in database"""
@@ -655,8 +795,181 @@ def stripe_webhook():
         return jsonify({'status': 'success'})
         
     except Exception as e:
-        logger.error(f"Error in webhook: {e}")
+        logger.error(f"Stripe webhook error: {e}")
         return jsonify({'error': str(e)}), 400
+
+@app.route('/api/paypal/create-order', methods=['POST'])
+def paypal_create_order():
+    """Create a PayPal order"""
+    try:
+        data = request.json
+        plan_id = data.get('planId')
+        plan_name = data.get('planName')
+        amount = data.get('amount')
+        email = data.get('email')
+        currency = data.get('currency', 'USD')
+        
+        if not all([plan_id, plan_name, amount, email]):
+            return jsonify({'error': 'Missing required fields'}), 400
+        
+        plan_data = {
+            'planId': plan_id,
+            'planName': plan_name,
+            'amount': amount,
+            'email': email,
+            'currency': currency
+        }
+        
+        paypal_response = create_paypal_order(plan_data, email)
+        
+        if not paypal_response:
+            return jsonify({'error': 'Failed to create PayPal order'}), 500
+        
+        return jsonify({
+            'orderId': paypal_response['id'],
+            'status': paypal_response['status'],
+            'links': paypal_response.get('links', [])
+        })
+        
+    except Exception as e:
+        logger.error(f"Error creating PayPal order: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/paypal/capture-payment', methods=['POST'])
+def paypal_capture_payment():
+    """Capture a PayPal payment"""
+    try:
+        data = request.json
+        order_id = data.get('orderId')
+        
+        if not order_id:
+            return jsonify({'error': 'Missing order ID'}), 400
+        
+        paypal_response = capture_paypal_payment(order_id)
+        
+        if not paypal_response:
+            return jsonify({'error': 'Failed to capture payment'}), 500
+        
+        # Extract payment details
+        payment_status = paypal_response['status']
+        purchase_units = paypal_response.get('purchase_units', [])
+        
+        if purchase_units:
+            amount = purchase_units[0].get('amount', {}).get('value', '0')
+            currency = purchase_units[0].get('amount', {}).get('currency_code', 'USD')
+            custom_id = purchase_units[0].get('custom_id', '')
+        else:
+            amount = '0'
+            currency = 'USD'
+            custom_id = ''
+        
+        # Get payer email if available
+        payer_email = ''
+        if 'payer' in paypal_response:
+            payer_email = paypal_response['payer'].get('email_address', '')
+        
+        # Validate payment amount and prevent duplicate subscriptions
+        if payment_status == 'COMPLETED' and custom_id:
+            # Validate the payment amount matches the expected plan price
+            if not validate_payment_amount(custom_id, amount):
+                logger.error(f"Payment amount validation failed for order {order_id}")
+                return jsonify({'error': 'Payment amount validation failed'}), 400
+            
+            # Check for existing subscription to prevent duplicate payments
+            if check_existing_subscription(payer_email or email, custom_id):
+                logger.warning(f"Duplicate payment attempt for {payer_email} - plan {custom_id}")
+                return jsonify({'error': 'Subscription already exists for this plan'}), 409
+            
+            # Extract plan type for database
+            plan_type = custom_id.replace('-device', '').replace('-yearly', '')
+            customer_data, license_data = create_customer(payer_email or email, plan_type)
+            
+            if customer_data and license_data:
+                logger.info(f"Customer created via PayPal: {payer_email} with license: {license_data['license_key']}")
+            else:
+                logger.error(f"Failed to create customer via PayPal: {payer_email}")
+        
+        return jsonify({
+            'orderId': order_id,
+            'status': payment_status,
+            'amount': amount,
+            'currency': currency,
+            'planId': custom_id,
+            'email': payer_email,
+            'paypalResponse': paypal_response
+        })
+        
+    except Exception as e:
+        logger.error(f"Error capturing PayPal payment: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/paypal/webhook', methods=['POST'])
+def paypal_webhook():
+    """Handle PayPal webhooks for payment events"""
+    try:
+        # Verify webhook signature (you should implement this)
+        # For now, we'll just log the webhook data
+        
+        webhook_data = request.json
+        event_type = webhook_data.get('event_type')
+        
+        logger.info(f"PayPal webhook received: {event_type}")
+        
+        if event_type == 'PAYMENT.CAPTURE.COMPLETED':
+            # Handle completed payment
+            resource = webhook_data.get('resource', {})
+            custom_id = resource.get('custom_id', '')
+            amount = resource.get('amount', {}).get('value', '0')
+            
+            logger.info(f"PayPal payment completed: {custom_id} for ${amount}")
+            
+            # You can add additional logic here to handle the completed payment
+        
+        return jsonify({'status': 'success'})
+        
+    except Exception as e:
+        logger.error(f"PayPal webhook error: {e}")
+        return jsonify({'error': str(e)}), 400
+
+@app.route('/downloads/<filename>', methods=['GET'])
+def download_installer(filename):
+    """Serve installer files for different platforms"""
+    try:
+        # Define the installer files we have available
+        installer_files = {
+            'SafePlayAI_Windows.exe': {
+                'path': 'installers/SafePlayAI_Windows.exe',
+                'mime_type': 'application/octet-stream',
+                'description': 'SafePlayAI Windows Installer'
+            },
+            'SafePlayAI_macOS.dmg': {
+                'path': 'installers/SafePlayAI_macOS.dmg',
+                'mime_type': 'application/octet-stream',
+                'description': 'SafePlayAI macOS Installer'
+            },
+            'SafePlayAI_Linux.sh': {
+                'path': 'installers/SafePlayAI_Linux.sh',
+                'mime_type': 'application/x-sh',
+                'description': 'SafePlayAI Linux Installer'
+            }
+        }
+        
+        if filename not in installer_files:
+            return jsonify({'error': 'Installer not found'}), 404
+        
+        file_info = installer_files[filename]
+        
+        # Serve the actual installer file
+        import os
+        file_path = os.path.join(os.path.dirname(__file__), file_info['path'])
+        if os.path.exists(file_path):
+            return send_file(file_path, as_attachment=True, download_name=filename)
+        else:
+            return jsonify({'error': 'Installer file not found on server'}), 404
+            
+    except Exception as e:
+        logger.error(f"Error serving installer {filename}: {e}")
+        return jsonify({'error': 'Failed to serve installer'}), 500
 
 @app.route('/health', methods=['GET'])
 def health_check():
