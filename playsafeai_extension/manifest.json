@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "SafePlayAI - Child Safety Monitor",
+  "version": "1.0",
+  "description": "Automatically detects toxic, predatory, and inappropriate content in online games and reports to parents.",
+  "permissions": ["activeTab", "scripting", "notifications", "storage"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon128.png",
+      "48": "icon128.png",
+      "128": "icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "libs/tf.min.js",
+        "libs/toxicity.min.js",
+        "libs/tesseract.min.js"
+      ],
+      "matches": ["<all_urls>"]
+    }
+  ],
+  "host_permissions": ["<all_urls>"]
+} 
