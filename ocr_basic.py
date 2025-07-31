@@ -9,6 +9,8 @@ from ai_toxicity_detector import AIToxicityDetector
 import os
 from datetime import datetime
 import requests
+import hashlib
+import uuid
 
 # Initialize OCR reader with optimized settings for chat text
 reader = easyocr.Reader(["en"], gpu=False)
@@ -18,9 +20,113 @@ print("SafePlayAI - Initializing AI-powered toxicity detection...")
 toxicity_detector = AIToxicityDetector()
 
 # Create screenshots directory if it doesn't exist
-screenshots_dir = "toxic_screenshots"
-if not os.path.exists(screenshots_dir):
-    os.makedirs(screenshots_dir)
+screenshots_dir = os.path.join(os.path.expanduser("~"), "SafePlayAI", "toxic_screenshots")
+os.makedirs(screenshots_dir, exist_ok=True)
+
+class LicenseManager:
+    def __init__(self, license_key):
+        self.license_key = license_key
+        self.device_id = self.generate_device_id()
+        self.backend_url = "https://safeplayai-backend-v83k.onrender.com"
+        self.last_heartbeat = 0
+        self.heartbeat_interval = 300  # 5 minutes
+
+    def generate_device_id(self):
+        """Generate a unique device ID based on hardware"""
+        try:
+            # Use a combination of system info for device ID
+            import platform
+            system_info = f"{platform.node()}-{platform.machine()}-{platform.processor()}"
+            return hashlib.md5(system_info.encode()).hexdigest()[:16]
+        except:
+            # Fallback to random UUID
+            return str(uuid.uuid4())[:16]
+
+    def validate_license(self):
+        """Validate license with backend"""
+        try:
+            response = requests.post(f"{self.backend_url}/api/validate-license", json={
+                'license_key': self.license_key,
+                'device_id': self.device_id
+            })
+            
+            if response.status_code == 200:
+                result = response.json()
+                if result.get('valid'):
+                    print(f"License validated successfully")
+                    print(f"  Device ID: {self.device_id}")
+                    print(f"  Expires: {result.get('expires_at', 'Unknown')}")
+                    return True
+                else:
+                    print(f"License validation failed: {result.get('error', 'Unknown error')}")
+                    return False
+            else:
+                print(f"Failed to validate license: {response.status_code}")
+                return False
+        except Exception as e:
+            print(f"Error validating license: {e}")
+            return False
+
+    def send_heartbeat(self):
+        """Send periodic heartbeat to backend"""
+        try:
+            current_time = time.time()
+            if current_time - self.last_heartbeat < self.heartbeat_interval:
+                return True
+            
+            response = requests.post(f"{self.backend_url}/api/heartbeat", json={
+                'license_key': self.license_key,
+                'device_id': self.device_id,
+                'timestamp': datetime.now().isoformat()
+            })
+            
+            if response.status_code == 200:
+                self.last_heartbeat = current_time
+                return True
+            else:
+                print(f"Warning: Failed to send heartbeat: {response.status_code}")
+                return False
+        except Exception as e:
+            print(f"Warning: Error sending heartbeat: {e}")
+            return False
+
+def get_license_key():
+    """Get license key from user input or environment"""
+    # Create SafePlayAI directory
+    safeplyai_dir = os.path.join(os.path.expanduser("~"), "SafePlayAI")
+    os.makedirs(safeplyai_dir, exist_ok=True)
+    
+    # Check if license key is stored
+    license_file = os.path.join(safeplyai_dir, "license.txt")
+    if os.path.exists(license_file):
+        with open(license_file, 'r') as f:
+            stored_key = f.read().strip()
+            if stored_key:
+                print(f"Found stored license key: {stored_key[:8]}...")
+                return stored_key
+    
+    # Ask user for license key
+    print("\n" + "="*60)
+    print("SafePlayAI OCR Monitor")
+    print("="*60)
+    print("This app requires a valid license key to run.")
+    print("Please enter your license key from the parent dashboard:")
+    
+    while True:
+        license_key = input("License Key: ").strip()
+        if license_key:
+            # Validate the license
+            license_manager = LicenseManager(license_key)
+            if license_manager.validate_license():
+                # Save license key for future use
+                with open(license_file, 'w') as f:
+                    f.write(license_key)
+                print("License key saved for future use")
+                return license_manager
+            else:
+                print("Invalid license key. Please try again.")
+        else:
+            print("Please enter a valid license key.")
 
 def send_report(message, categories, screenshot_path, window_title, region, confidence, method, sentiment, timestamp=None):
     """
@@ -63,14 +169,14 @@ def send_report(message, categories, screenshot_path, window_title, region, conf
     }
     
     try:
-        response = requests.post("http://localhost:5001/api/report", json=data)
+        response = requests.post("https://safeplayai-backend-v83k.onrender.com/api/report", json=data)
         if response.status_code == 200:
             result = response.json()
-            print(f"✓ Incident reported to parent backend: {result.get('message', 'Success')}")
+            print(f"Incident reported to parent backend: {result.get('message', 'Success')}")
         else:
-            print(f"✗ Failed to report incident: {response.status_code}")
+            print(f"Failed to report incident: {response.status_code}")
     except Exception as e:
-        print(f"✗ Failed to send report to parent backend: {e}")
+        print(f"Failed to send report to parent backend: {e}")
 
 def capture_toxic_screenshot(img_rgb, window_title):
     try:
@@ -296,6 +402,7 @@ with mss.mss() as sct:
     last_scan_time = 0
     scan_interval = 2
     last_toxic_set = set()  # Store toxic messages from the last scan
+    license_manager = get_license_key()
     while True:
         try:
             current_time = time.time()
@@ -303,6 +410,10 @@ with mss.mss() as sct:
                 time.sleep(0.5)
                 continue
             last_scan_time = current_time
+            
+            # Send heartbeat every 5 minutes
+            license_manager.send_heartbeat()
+            
             active_window = gw.getActiveWindow()
             if active_window is None:
                 continue
@@ -327,7 +438,7 @@ with mss.mss() as sct:
                     cleaned_text = clean_text(text)
                     print(f"   Raw OCR: '{text}' (conf: {conf:.2f}) -> Cleaned: '{cleaned_text}'")
                     if is_likely_chat_text(cleaned_text, conf):
-                        print(f"   ✓ Chat text detected: '{cleaned_text}'")
+                        print(f"   Chat text detected: '{cleaned_text}'")
                         msg_key = (cleaned_text, region['name'])
                         toxicity_result = toxicity_detector.detect_toxicity_ai(cleaned_text)
                         print(f"   Toxicity result: {toxicity_result['is_toxic']} (score: {toxicity_result['overall_score']:.2f})")

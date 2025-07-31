@@ -88,7 +88,7 @@ async function reportToParentApp(incidentType, detectedText, confidence) {
     });
     
     if (response.ok) {
-      console.log('[SafePlayAI] ✓ Incident reported to parent backend');
+      console.log('[SafePlayAI] Incident reported to parent backend');
       incidentsToday++;
       updatePopupStats();
     }

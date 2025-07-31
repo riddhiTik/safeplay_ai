@@ -13,6 +13,7 @@ class AIToxicityDetector:
         self.use_local_model = use_local_model
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self._load_models()
+        
     def _load_models(self):
         try:
             self.toxicity_classifier = pipeline(
@@ -33,10 +34,12 @@ class AIToxicityDetector:
         except Exception as e:
             print(f"Error loading AI models: {e}")
             self._load_fallback_detector()
+            
     def _load_fallback_detector(self):
         self.toxicity_classifier = None
         self.multi_label_classifier = None
         self.sentiment_analyzer = None
+        
     def detect_toxicity_ai(self, text: str) -> Dict:
         if not self.toxicity_classifier:
             return self._fallback_detection(text)
@@ -48,6 +51,8 @@ class AIToxicityDetector:
             hate_score = self._parse_hate_score(hate_result)
             sentiment = sentiment_result[0]['label'] if sentiment_result else 'neutral'
             toxicity_categories = self._analyze_toxicity_dynamically(text, toxicity_score, hate_score, sentiment)
+            
+            # Hybrid AI + Pattern override for predatory/privacy-invading language
             predatory_patterns = [
                 r'phone number', r'where do you live', r'what\'?s? your address', r'how old are you',
                 r'what\'?s? your age', r'are you alone', r'are your parents home', r'can i meet you',
@@ -85,6 +90,7 @@ class AIToxicityDetector:
         except Exception as e:
             print(f"AI detection failed: {e}")
             return self._fallback_detection(text)
+            
     def _parse_toxicity_score(self, result) -> float:
         try:
             toxic_labels = ['toxic', 'severe_toxic', 'obscene', 'threat', 'insult', 'identity_hate']
@@ -95,6 +101,7 @@ class AIToxicityDetector:
             return max_score
         except:
             return 0.0
+            
     def _parse_hate_score(self, result) -> float:
         try:
             for item in result:
@@ -103,6 +110,7 @@ class AIToxicityDetector:
             return 0.0
         except:
             return 0.0
+            
     def _analyze_toxicity_dynamically(self, text: str, toxicity_score: float, hate_score: float, sentiment: str) -> Dict:
         categories = {}
         text_lower = text.lower()
@@ -142,6 +150,7 @@ class AIToxicityDetector:
         if toxicity_score > 0.5:
             categories['general_toxicity'] = toxicity_score
         return categories
+        
     def _detect_implied_toxicity(self, text: str, toxicity_score: float, sentiment: str) -> Dict:
         implied_indicators = {
             'backhanded_compliment': 0.0,
@@ -178,6 +187,7 @@ class AIToxicityDetector:
         if any(phrase in text_lower for phrase in exclusion):
             implied_indicators['social_exclusion'] = 0.8
         return {k: v for k, v in implied_indicators.items() if v > 0}
+        
     def _fallback_detection(self, text: str) -> Dict:
         import re
         toxicity_score = 0.0
