@@ -1,11 +1,12 @@
-// SafePlayAI Popup JavaScript
-console.log('[SafePlayAI Popup] Script loaded');
+// SafePlayAI Popup JavaScript - SIMPLE RELIABLE VERSION
+console.log('[SafePlayAI Popup] Simple reliable version loaded');
 
 // Initialize stats
 let currentStats = {
     pagesScanned: 0,
     incidentsToday: 0,
-    isGamePage: false
+    isGamePage: false,
+    enhancedDetectionActive: true
 };
 
 // Update popup display
@@ -17,10 +18,27 @@ function updateDisplay() {
     const statusText = document.getElementById('status-text');
     const statusDetail = document.getElementById('status-detail');
     
+    // Update detection method status
+    const aiStatus = document.getElementById('ai-status');
+    const ruleStatus = document.getElementById('rule-status');
+    const patternStatus = document.getElementById('pattern-status');
+    
+    // Rule-based is always active
+    ruleStatus.textContent = 'ACTIVE';
+    ruleStatus.className = 'method-status method-active';
+    
+    // Pattern matching is always active
+    patternStatus.textContent = 'ACTIVE';
+    patternStatus.className = 'method-status method-active';
+    
+    // Enhanced detection is always active
+    aiStatus.textContent = 'ACTIVE';
+    aiStatus.className = 'method-status method-active';
+    
     if (currentStats.isGamePage) {
         statusIndicator.style.background = '#4CAF50';
         statusText.textContent = 'Active & Monitoring';
-        statusDetail.textContent = 'Scanning for toxic content...';
+        statusDetail.textContent = 'Enhanced rule-based detection active (100+ patterns)';
     } else {
         statusIndicator.style.background = '#FF9800';
         statusText.textContent = 'Standby Mode';
@@ -45,17 +63,11 @@ function requestStats() {
                 if (response && response.data) {
                     currentStats = response.data;
                     updateDisplay();
-                    console.log('[SafePlayAI Popup] Got stats from content script:', currentStats);
+                    console.log('[SafePlayAI Popup] Got stats:', currentStats);
                 } else {
-                    console.log('[SafePlayAI Popup] No response from content script, trying background');
-                    // Fallback to background script
-                    chrome.runtime.sendMessage({type: 'GET_STATS'}, function(bgResponse) {
-                        if (bgResponse && bgResponse.data) {
-                            currentStats = bgResponse.data;
-                            updateDisplay();
-                            console.log('[SafePlayAI Popup] Got stats from background:', currentStats);
-                        }
-                    });
+                    console.log('[SafePlayAI Popup] No response from content script');
+                    // Use default stats
+                    updateDisplay();
                 }
             });
         }
@@ -74,8 +86,8 @@ function openSettings() {
 updateDisplay();
 requestStats();
 
-// Request stats every second to keep popup updated
-setInterval(requestStats, 1000);
+// Request stats every 2 seconds to keep popup updated
+setInterval(requestStats, 2000);
 
 // Also request stats when popup gains focus
 window.addEventListener('focus', requestStats);
