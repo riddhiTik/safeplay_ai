@@ -1,0 +1,11 @@
+{
+  "license_key": "SPAI-98DBE528",
+  "device_id": "test-device-123",
+  "parent_email": "test@example.com",
+  "created_at": "2025-08-04T16:50:05.635248",
+  "expires_at": "2025-08-05T16:50:05.635248",
+  "used": false,
+  "download_count": 0,
+  "max_downloads": 1,
+  "platform": "generic"
+}
