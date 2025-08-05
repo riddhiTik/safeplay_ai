@@ -19,14 +19,24 @@ reader = easyocr.Reader(["en"], gpu=False)
 print("SafePlayAI - Initializing AI-powered toxicity detection...")
 toxicity_detector = AIToxicityDetector()
 
+<<<<<<< HEAD
 # Screenshot saving disabled for demo
 screenshots_dir = None
+=======
+# Create screenshots directory if it doesn't exist
+screenshots_dir = os.path.join(os.path.expanduser("~"), "SafePlayAI", "toxic_screenshots")
+os.makedirs(screenshots_dir, exist_ok=True)
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
 
 class LicenseManager:
     def __init__(self, license_key):
         self.license_key = license_key
         self.device_id = self.generate_device_id()
+<<<<<<< HEAD
         self.backend_url = "http://localhost:5000"  # Use local simple download system
+=======
+        self.backend_url = "https://safeplayai-backend-v83k.onrender.com"
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
         self.last_heartbeat = 0
         self.heartbeat_interval = 300  # 5 minutes
 
@@ -44,7 +54,11 @@ class LicenseManager:
     def validate_license(self):
         """Validate license with backend"""
         try:
+<<<<<<< HEAD
             response = requests.post(f"{self.backend_url}/api/ocr/validate-license", json={
+=======
+            response = requests.post(f"{self.backend_url}/api/validate-license", json={
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
                 'license_key': self.license_key,
                 'device_id': self.device_id
             })
@@ -52,6 +66,7 @@ class LicenseManager:
             if response.status_code == 200:
                 result = response.json()
                 if result.get('valid'):
+<<<<<<< HEAD
                     print(f"✅ License validated successfully")
                     print(f"  Device ID: {self.device_id}")
                     return True
@@ -63,6 +78,20 @@ class LicenseManager:
                 return False
         except Exception as e:
             print(f"❌ Error validating license: {e}")
+=======
+                    print(f"License validated successfully")
+                    print(f"  Device ID: {self.device_id}")
+                    print(f"  Expires: {result.get('expires_at', 'Unknown')}")
+                    return True
+                else:
+                    print(f"License validation failed: {result.get('error', 'Unknown error')}")
+                    return False
+            else:
+                print(f"Failed to validate license: {response.status_code}")
+                return False
+        except Exception as e:
+            print(f"Error validating license: {e}")
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
             return False
 
     def send_heartbeat(self):
@@ -72,10 +101,25 @@ class LicenseManager:
             if current_time - self.last_heartbeat < self.heartbeat_interval:
                 return True
             
+<<<<<<< HEAD
             # For now, just log heartbeat (simple system doesn't have heartbeat endpoint)
             print(f"💓 Heartbeat sent at {datetime.now().strftime('%H:%M:%S')}")
             self.last_heartbeat = current_time
             return True
+=======
+            response = requests.post(f"{self.backend_url}/api/heartbeat", json={
+                'license_key': self.license_key,
+                'device_id': self.device_id,
+                'timestamp': datetime.now().isoformat()
+            })
+            
+            if response.status_code == 200:
+                self.last_heartbeat = current_time
+                return True
+            else:
+                print(f"Warning: Failed to send heartbeat: {response.status_code}")
+                return False
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
         except Exception as e:
             print(f"Warning: Error sending heartbeat: {e}")
             return False
@@ -201,6 +245,7 @@ def send_report(message, categories, screenshot_path, window_title, region, conf
     }
     
     try:
+<<<<<<< HEAD
         response = requests.post("http://localhost:5000/api/ocr/report", json=data)
         if response.status_code == 200:
             result = response.json()
@@ -214,6 +259,29 @@ def capture_toxic_screenshot(img_rgb, window_title):
     # Screenshot saving disabled for demo
     print(f"📸 Screenshot capture disabled - monitoring only")
     return None
+=======
+        response = requests.post("https://safeplayai-backend-v83k.onrender.com/api/report", json=data)
+        if response.status_code == 200:
+            result = response.json()
+            print(f"Incident reported to parent backend: {result.get('message', 'Success')}")
+        else:
+            print(f"Failed to report incident: {response.status_code}")
+    except Exception as e:
+        print(f"Failed to send report to parent backend: {e}")
+
+def capture_toxic_screenshot(img_rgb, window_title):
+    try:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        safe_title = re.sub(r'[<>:"/\\|?*]', '_', window_title)[:50]
+        filename = f"{screenshots_dir}/toxic_{timestamp}_{safe_title}.png"
+        img_bgr = cv2.cvtColor(img_rgb, cv2.COLOR_RGB2BGR)
+        cv2.imwrite(filename, img_bgr)
+        print(f"Screenshot saved: {filename}")
+        return filename
+    except Exception as e:
+        print(f"Error saving screenshot: {e}")
+        return None
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
 
 def format_toxicity_report(toxic_messages, window_title):
     if not toxic_messages:
@@ -283,7 +351,11 @@ def is_likely_chat_text(text, confidence):
     reasonable_length = len(text.strip()) >= 2
     good_confidence = confidence > 0.3  # Lowered confidence threshold
     
+<<<<<<< HEAD
     return has_letters and reasonable_length and good_confidence5
+=======
+    return has_letters and reasonable_length and good_confidence
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
 
 def clean_text(text):
     text = text.strip()
@@ -421,7 +493,11 @@ with mss.mss() as sct:
     monitor = sct.monitors[1]
     print("SafePlayAI - AI-Powered Game Chat Monitor")
     print("Using AI for intelligent toxicity detection and dynamic categorization")
+<<<<<<< HEAD
     print("📸 Screenshot saving disabled - monitoring only")
+=======
+    print("Screenshots will be saved to 'toxic_screenshots' folder")
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
     print("Press Ctrl+C to stop.\n")
     last_scan_time = 0
     scan_interval = 2
@@ -477,6 +553,10 @@ with mss.mss() as sct:
                                 })
             if all_toxic_messages:
                 print(format_toxicity_report(all_toxic_messages, active_window.title))
+<<<<<<< HEAD
+=======
+                screenshot_path = capture_toxic_screenshot(img_rgb, active_window.title)
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
                 print(f"\nSUMMARY: Found {len(all_toxic_messages)} toxic messages:")
                 for i, msg in enumerate(all_toxic_messages, 1):
                     print(f"   {i}. '{msg['text']}' (Score: {msg['toxicity']['overall_score']:.2f})")
@@ -484,7 +564,11 @@ with mss.mss() as sct:
                     send_report(
                         message=msg['text'],
                         categories=msg['toxicity']['categories'],
+<<<<<<< HEAD
                         screenshot_path=None,
+=======
+                        screenshot_path=screenshot_path,
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
                         window_title=active_window.title,
                         region=msg['region'],
                         confidence=msg['confidence'],
@@ -492,7 +576,11 @@ with mss.mss() as sct:
                         sentiment=msg['toxicity'].get('sentiment', 'N/A'),
                         timestamp=datetime.now().isoformat()
                     )
+<<<<<<< HEAD
                 print("🚨 Toxic content detected and reported!")
+=======
+                print(f"Evidence saved to: {screenshot_path}")
+>>>>>>> 7328946cf5ec29eff218024ce12794c559590248
                 print("=" * 60)
             else:
                 print("No toxic content detected in chat")
