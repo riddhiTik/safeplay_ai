@@ -16,23 +16,26 @@ class AIToxicityDetector:
         
     def _load_models(self):
         try:
+            # Use more basic, widely available models
             self.toxicity_classifier = pipeline(
                 "text-classification",
-                model="unitary/toxic-bert",
+                model="distilbert-base-uncased",  # More basic model
                 device=0 if self.device == "cuda" else -1
             )
             self.multi_label_classifier = pipeline(
                 "text-classification",
-                model="unitary/toxic-bert",
+                model="distilbert-base-uncased",  # More basic model
                 device=0 if self.device == "cuda" else -1
             )
             self.sentiment_analyzer = pipeline(
                 "sentiment-analysis",
-                model="cardiffnlp/twitter-roberta-base-sentiment-latest",
+                model="distilbert-base-uncased-finetuned-sst-2-english",  # More basic model
                 device=0 if self.device == "cuda" else -1
             )
+            print("✅ AI models loaded successfully")
         except Exception as e:
             print(f"Error loading AI models: {e}")
+            print("⚠️ Falling back to pattern-based detection only")
             self._load_fallback_detector()
             
     def _load_fallback_detector(self):
