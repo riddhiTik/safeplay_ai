@@ -29,7 +29,7 @@ This package provides everything parents need to deploy SafePlayAI monitoring to
    ```bash
    # On parent's computer
    pip install -r requirements.txt
-   python parent_backend.py
+   python backend_server.py
    ```
 
 2. **Start Parent Dashboard**
@@ -83,7 +83,7 @@ This package provides everything parents need to deploy SafePlayAI monitoring to
 - Configure in `config.ini`:
   ```ini
   [reporting]
-  parent_backend_url = http://192.168.1.100:5001
+  backend_url = http://192.168.1.100:5000
   ```
 
 #### **Option 2: Remote Access**

@@ -108,7 +108,7 @@ SafePlayAI/
 ├── parent-app/
 │   └── src/utils/
 │       └── ocrInstallerGenerator.ts  # Generates HTML guides
-├── parent_backend.py                 # Serves installer files
+├── backend_server.py                 # Serves installer files
 ├── build_installers_simple.py        # Builds actual installers
 └── installers/                       # Compiled installer files
     ├── SafePlayAI_Windows.exe

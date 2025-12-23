@@ -136,7 +136,7 @@ FLASK_ENV=development
 pip install -r requirements.txt
 
 # Start the backend server
-python parent_backend.py
+python backend_server.py
 ```
 
 ### Phase 5: Frontend Testing
@@ -222,7 +222,7 @@ npm run dev
 ### Backend Logs
 ```bash
 # Check backend logs
-python parent_backend.py
+python backend_server.py
 
 # Look for these messages:
 # - "Supabase client initialized successfully"
