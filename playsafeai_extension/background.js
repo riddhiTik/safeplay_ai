@@ -30,11 +30,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   
   if (message.type === 'TOXICITY_ALERT') {
+    const notificationMessage = message.message 
+      ? `"${message.message.substring(0, 50)}${message.message.length > 50 ? '...' : ''}"`
+      : message.text || 'Toxic content detected on this page.';
+    
     chrome.notifications.create({
       type: 'basic',
       iconUrl: chrome.runtime.getURL('icon128.png'),
-      title: 'SafePlayAI - Toxicity Detected',
-      message: message.text || 'Toxic content detected on this page.'
+      title: 'SafePlayAI - Toxic Chat Detected',
+      message: notificationMessage,
+      buttons: [
+        { title: 'View Details' }
+      ]
+    });
+    
+    // Log to console for debugging
+    console.log('[SafePlayAI Background] Toxicity alert:', {
+      text: message.text,
+      message: message.message,
+      url: message.url
     });
   }
   

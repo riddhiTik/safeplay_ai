@@ -1,10 +1,12 @@
-<<<<<<< HEAD
-// SafePlayAI Extension - SIMPLE WORKING VERSION
-console.log('[SafePlayAI] Simple working version loaded');
+// SafePlayAI Extension - Real-time Chat Monitor for skribbl.io
+console.log('[SafePlayAI] Real-time chat monitor loaded');
 
 let incidentsToday = 0;
 let pagesScanned = 0;
 let isGamePage = false;
+let chatObserver = null;
+let processedMessages = new Set(); // Track processed messages to avoid duplicates
+let lastMessageHash = '';
 
 // Load stats from storage
 async function loadStats() {
@@ -35,150 +37,332 @@ async function saveStats() {
 async function resetStats() {
   incidentsToday = 0;
   pagesScanned = 0;
+  processedMessages.clear();
   await saveStats();
   updatePopupStats();
   console.log('[SafePlayAI] Stats reset to 0');
 }
 
-// SIMPLE GAME DETECTION
-function detectGamePage() {
+// Detect if we're on skribbl.io
+function isSkribblPage() {
   const url = window.location.href.toLowerCase();
-  const title = document.title.toLowerCase();
-  
-  // Gaming sites
-  const gameSites = [
-    'roblox.com', 'skribbl.io', 'minecraft.net', 'fortnite.com',
-    'twitch.tv', 'discord.com', 'steam.com', 'epicgames.com'
-  ];
-  
-  // Check URL
-  for (const site of gameSites) {
-    if (url.includes(site)) {
-      console.log('[SafePlayAI] Gaming site detected:', site);
-=======
-// SafePlayAI Extension - Working Version
-console.log('[SafePlayAI] Content script loaded');
-
-let pagesScanned = 0;
-let incidentsToday = 0;
-let isGamePage = false;
-let lastScannedUrl = ''; // Track last scanned URL to avoid duplicates
-
-// Game detection patterns
-const GAME_PATTERNS = [
-  /skribbl\.io/i,
-  /roblox\.com/i,
-  /minecraft\.net/i,
-  /fortnite\.com/i,
-  /twitch\.tv/i,
-  /discord\.com/i
-];
-
-function detectGamePage() {
-  const url = window.location.href;
-  const title = document.title.toLowerCase();
-  
-  console.log('[SafePlayAI] Checking if page is game:', url);
-  
-  // Check URL patterns
-  for (const pattern of GAME_PATTERNS) {
-    if (pattern.test(url)) {
-      console.log('[SafePlayAI] Game detected via URL pattern:', pattern);
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
-      return true;
-    }
-  }
-  
-<<<<<<< HEAD
-  // Check title
-  const gameKeywords = ['game', 'play', 'gaming', 'roblox', 'minecraft', 'fortnite', 'twitch', 'discord'];
-  for (const keyword of gameKeywords) {
-    if (title.includes(keyword)) {
-      console.log('[SafePlayAI] Game detected via title:', keyword);
-      return true;
-    }
-  }
-  
-  return false;
+  return url.includes('skribbl.io');
 }
 
-// SIMPLE TEXT EXTRACTION - Focus on chat areas
-function extractText() {
-  let text = '';
+// Find skribbl.io chat container - target chat-content specifically
+function findChatContainer() {
+  console.log('[SafePlayAI] 🔍 Searching for chat container...');
   
-  // Focus on chat/message areas
-  const chatSelectors = [
-    '.chat', '.message', '.msg', '.comment',
-    '[class*="chat"]', '[class*="message"]', '[class*="comment"]',
-    '[id*="chat"]', '[id*="message"]', '[id*="comment"]',
-    '.discord-message', '.twitch-chat', '.roblox-chat'
+  // First, try to find the specific chat-content div (skribbl.io structure)
+  const chatContent = document.querySelector('div.chat-content, [class*="chat-content"], [class*="chatContent"]');
+  if (chatContent) {
+    console.log('[SafePlayAI] ✅ Found chat-content container!');
+    console.log('[SafePlayAI] Container classes:', chatContent.className);
+    const pCount = chatContent.querySelectorAll('p').length;
+    console.log('[SafePlayAI] Found', pCount, 'paragraphs in chat-content');
+    return chatContent;
+  }
+  
+  // Look for divs with chat-like structure (contains <p> tags with <b> and <span>)
+  const allDivs = document.querySelectorAll('div');
+  console.log('[SafePlayAI] Checking', allDivs.length, 'divs for chat structure...');
+  
+  for (const div of allDivs) {
+    // Check if this div has the skribbl.io chat structure: <p><b>username: </b><span>message</span></p>
+    const paragraphs = div.querySelectorAll('p');
+    if (paragraphs.length > 0) {
+      let chatLikeCount = 0;
+      paragraphs.forEach(p => {
+        const hasBold = p.querySelector('b');
+        const hasSpan = p.querySelector('span');
+        const text = p.textContent.trim();
+        if (hasBold && hasSpan && text.includes(':')) {
+          chatLikeCount++;
+        }
+      });
+      
+      if (chatLikeCount >= 2) {
+        console.log('[SafePlayAI] ✅ Found chat container with skribbl.io structure!');
+        console.log('[SafePlayAI] Container classes:', div.className);
+        console.log('[SafePlayAI] Chat-like messages:', chatLikeCount);
+        return div;
+      }
+    }
+  }
+  
+  // Fallback: Try common selectors, but verify they have chat structure
+  const selectors = [
+    '[class*="chat-content"]',
+    '[class*="chatContent"]',
+    'div[class*="chat"]',
+    '[id*="chat"]',
+    '[class*="message"]',
+    '[id*="message"]',
+    '[class*="log"]',
+    'div[role="log"]',
+    '#chat',
+    '.chat'
   ];
-  
-  // Extract text from chat areas
-  for (const selector of chatSelectors) {
+
+  for (const selector of selectors) {
     const elements = document.querySelectorAll(selector);
-    elements.forEach(element => {
-      if (element.textContent) {
-        text += element.textContent + ' ';
-      }
-    });
-  }
-  
-  // If no chat areas found, get all text as backup
-  if (text.length < 10) {
-    const walker = document.createTreeWalker(
-      document.body,
-      NodeFilter.SHOW_TEXT,
-      null,
-      false
-    );
-    
-    let node;
-    while ((node = walker.nextNode())) {
-      if (node.parentNode && 
-          getComputedStyle(node.parentNode).visibility !== 'hidden' && 
-          getComputedStyle(node.parentNode).display !== 'none') {
-        text += node.textContent + ' ';
+    if (elements.length > 0) {
+      console.log('[SafePlayAI] Found element with selector:', selector, 'count:', elements.length);
+      // Find the one with the most chat-like structure (has <p><b><span>)
+      let bestElement = null;
+      let maxChatStructure = 0;
+      elements.forEach(el => {
+        const paragraphs = el.querySelectorAll('p');
+        let chatStructureCount = 0;
+        paragraphs.forEach(p => {
+          const hasBold = p.querySelector('b');
+          const hasSpan = p.querySelector('span');
+          if (hasBold && hasSpan) {
+            chatStructureCount++;
+          }
+        });
+        if (chatStructureCount > maxChatStructure) {
+          maxChatStructure = chatStructureCount;
+          bestElement = el;
+        }
+      });
+      
+      if (bestElement && maxChatStructure >= 1) {
+        console.log('[SafePlayAI] Using element with', maxChatStructure, 'chat-structured paragraphs');
+        console.log('[SafePlayAI] Container classes:', bestElement.className);
+        return bestElement;
       }
     }
   }
-  
-  return text.trim();
+
+  // Last resort: use body but log warning
+  console.log('[SafePlayAI] ⚠️ Using document.body as chat container (fallback)');
+  return document.body;
 }
 
-// SIMPLE TOXIC DETECTION - Only detect actual toxic words
+// Extract chat messages from container (skribbl.io specific)
+// Structure: <p><b>username: </b><span>message</span></p>
+function extractChatMessages(container) {
+  const messages = [];
+  
+  // Skribbl.io uses <p> tags with <b> for username and <span> for message
+  const paragraphs = container.querySelectorAll('p');
+  
+  console.log('[SafePlayAI] Scanning', paragraphs.length, 'paragraphs for messages');
+  
+  paragraphs.forEach((p, index) => {
+    // Check for skribbl.io structure: <p><b>username: </b><span>message</span></p>
+    const boldTag = p.querySelector('b');
+    const spanTag = p.querySelector('span');
+    
+    if (boldTag && spanTag) {
+      // This is a skribbl.io chat message structure
+      const usernameText = boldTag.textContent.trim();
+      const messageText = spanTag.textContent.trim();
+      const fullText = p.textContent.trim();
+      
+      // Extract username (remove colon if present)
+      let username = usernameText.replace(':', '').trim();
+      
+      // Skip system messages
+      const lowerText = fullText.toLowerCase();
+      const systemPatterns = [
+        'drawing now',
+        'joined the room',
+        'left the room',
+        'the word was',
+        'guessed the word',
+        'is now the room owner',
+        'copied room link',
+        'is drawing',
+        'has left',
+        'has joined',
+        'won the round',
+        'time is up',
+        'choosing a word',
+        'copied room link to clipboard',
+        'liked the drawing',
+        'disliked the drawing'
+      ];
+      
+      const isSystemMessage = systemPatterns.some(pattern => lowerText.includes(pattern));
+      
+      // Only process if it's a user message (has username and message, not system)
+      if (messageText.length > 0 && !isSystemMessage && username.length > 0) {
+        console.log('[SafePlayAI] Found chat message', index + 1, ':', { username, messageText, fullText });
+        messages.push({
+          username: username,
+          messageText: messageText,
+          fullText: fullText,
+          element: p,
+          hash: hashString(fullText)
+        });
+      } else if (isSystemMessage) {
+        console.log('[SafePlayAI] Skipping system message:', fullText);
+      }
+    } else {
+      // Fallback: try to extract from paragraph text directly
+      const text = p.textContent.trim();
+      if (text && text.length > 3) {
+        const lowerText = text.toLowerCase();
+        const systemPatterns = [
+          'drawing now', 'joined the room', 'left the room',
+          'the word was', 'guessed the word', 'is now the room owner',
+          'copied room link', 'is drawing', 'has left', 'has joined',
+          'round', 'points', 'won the round', 'time is up',
+          'choosing a word', 'copied room link to clipboard',
+          'liked the drawing', 'disliked the drawing'
+        ];
+        
+        const isSystemMessage = systemPatterns.some(pattern => lowerText.includes(pattern));
+        
+        if (!isSystemMessage && text.includes(':')) {
+          const parts = text.split(':');
+          if (parts.length > 1) {
+            const username = parts[0].trim();
+            const messageText = parts.slice(1).join(':').trim();
+            
+            if (messageText.length > 0 && username.length > 0) {
+              console.log('[SafePlayAI] Found chat message (fallback)', index + 1, ':', { username, messageText, fullText: text });
+              messages.push({
+                username: username,
+                messageText: messageText,
+                fullText: text,
+                element: p,
+                hash: hashString(text)
+              });
+            }
+            }
+        }
+      }
+    }
+  });
+
+  console.log('[SafePlayAI] Extracted', messages.length, 'chat messages');
+  return messages;
+}
+
+// Simple hash function for message deduplication
+function hashString(str) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash = hash & hash; // Convert to 32bit integer
+  }
+  return hash.toString();
+}
+
+// Enhanced toxicity detection - handles phrases and partial matches
 function detectToxicContent(text) {
+  // Multi-word phrases (checked first for accuracy)
+  const toxicPhrases = [
+    // Profanity phrases
+    'what the fuck', 'what the hell', 'what the', 'fuck you', 'fuck off', 'fuck this', 'fuck that',
+    'go fuck yourself', 'fuck yourself', 'fuck off', 'fuck that', 'fuck this',
+    // Threats & hate speech
+    'kill yourself', 'kill urself', 'kys', 'go die', 'i hate you', 'fuck you',
+    // Predatory phrases
+    'how old are you', 'where do you live', 'what\'s your address', 'whats your address',
+    'can we meet', 'send me your', 'give me your number', 'what city', 'which school',
+    // Gaming toxicity phrases
+    'you suck', 'you\'re trash', 'youre trash', 'uninstall the game', 'delete the game',
+    'you\'re garbage', 'youre garbage', 'you\'re a noob', 'youre a noob'
+  ];
+  
+  // Single words (checked after phrases)
   const toxicWords = [
     // Profanity
-    'fuck', 'shit', 'bitch', 'ass', 'dick', 'pussy', 'whore', 'slut',
-    // Hate speech
-    'kill yourself', 'kys', 'stfu', 'gtfo', 'fuck you', 'you suck',
-    'i hate you', 'die', 'go die', 'nazi', 'racist',
+    'fuck', 'shit', 'bitch', 'ass', 'dick', 'pussy', 'whore', 'slut', 'damn', 'hell',
+    'crap', 'bastard', 'asshole', 'dickhead', 'cock', 'cunt',
+    // Hate speech & threats
+    'stfu', 'gtfo', 'die', 'nazi', 'racist', 'retard', 'fag', 'faggot',
     // Gaming toxicity
-    'noob', 'trash', 'garbage', 'uninstall', 'delete game',
-    'camping', 'camper', 'hacker', 'cheater'
+    'noob', 'trash', 'garbage', 'uninstall', 'delete', 'camping', 'camper', 
+    'hacker', 'cheater', 'ez', 'easy', 'l2p', 'learn to play',
+    // Bullying
+    'stupid', 'idiot', 'dumb', 'worthless', 'useless', 'pathetic', 'loser', 'moron',
+    // Self-harm encouragement
+    'kys', 'suicide'
   ];
   
-  const lowerText = text.toLowerCase();
+  const lowerText = text.toLowerCase().trim();
   const found = [];
+  const foundMatches = new Set(); // Avoid duplicate detections
   
-  for (const word of toxicWords) {
-    if (lowerText.includes(word)) {
+  // First check for phrases (more specific, higher priority)
+  for (const phrase of toxicPhrases) {
+    if (lowerText.includes(phrase) && !foundMatches.has(phrase)) {
       found.push({
-        word: word,
-        confidence: 0.9,
-        method: 'rule-based'
+        word: phrase,
+        confidence: 0.95,
+        method: 'rule-based-phrase',
+        originalText: text
       });
+      foundMatches.add(phrase);
+    }
+  }
+  
+  // Then check for single words (if no phrase match found)
+  if (found.length === 0) {
+    for (const word of toxicWords) {
+      // Use word boundaries for better matching (avoid false positives)
+      const wordRegex = new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+      if (wordRegex.test(lowerText) && !foundMatches.has(word)) {
+        found.push({
+          word: word,
+          confidence: 0.9,
+          method: 'rule-based-word',
+          originalText: text
+        });
+        foundMatches.add(word);
+      }
+    }
+  }
+  
+  // Also check for variations and misspellings
+  const variations = {
+    'fuck': ['f*ck', 'f**k', 'fuk', 'fuc', 'fck'],
+    'shit': ['sh*t', 's**t', 'sht', 'sit'],
+    'bitch': ['b*tch', 'b**ch', 'btch', 'biatch'],
+    'kill yourself': ['kys', 'kill urself', 'k y s']
+  };
+  
+  for (const [original, variants] of Object.entries(variations)) {
+    if (foundMatches.has(original)) continue; // Already found
+    
+    for (const variant of variants) {
+      if (lowerText.includes(variant) && !foundMatches.has(original)) {
+        found.push({
+          word: original,
+          confidence: 0.85,
+          method: 'rule-based-variant',
+          originalText: text,
+          variant: variant
+        });
+        foundMatches.add(original);
+        break;
+      }
     }
   }
   
   return found;
 }
 
-// SIMPLE INCIDENT REPORTING
-async function reportIncident(toxicWord) {
+// Report toxic incident
+async function reportIncident(toxicResult) {
+  const messageHash = hashString(toxicResult.originalText);
+  
+  // Avoid duplicate reports
+  if (processedMessages.has(messageHash)) {
+    return;
+  }
+  
+  processedMessages.add(messageHash);
   incidentsToday++;
-  console.log('[SafePlayAI] 🚨 TOXIC CONTENT DETECTED:', toxicWord);
+  
+  console.log('[SafePlayAI] 🚨 TOXIC CONTENT DETECTED:', toxicResult.word);
+  console.log('[SafePlayAI] Message:', toxicResult.originalText);
   console.log('[SafePlayAI] Total incidents today:', incidentsToday);
   
   // Save immediately
@@ -190,10 +374,65 @@ async function reportIncident(toxicWord) {
   // Show notification
   chrome.runtime.sendMessage({
     type: 'TOXICITY_ALERT',
-    text: `Toxic content detected: "${toxicWord}"`
+    text: `Toxic content detected: "${toxicResult.word}"`,
+    message: toxicResult.originalText,
+    url: window.location.href
   });
+
+  // Visual indicator on the page (optional)
+  highlightToxicMessage(toxicResult.element);
 }
 
+// Highlight toxic message on page with persistent flag
+function highlightToxicMessage(element) {
+  if (!element) return;
+  
+  // Check if already flagged
+  if (element.classList.contains('safeplayai-toxic-flagged')) {
+    return; // Already flagged
+  }
+  
+  // Add persistent class
+  element.classList.add('safeplayai-toxic-flagged');
+  
+  // Add visual indicator styles
+  element.style.border = '2px solid #f44336';
+  element.style.backgroundColor = '#ffebee';
+  element.style.borderRadius = '4px';
+  element.style.padding = '2px 4px';
+  element.style.position = 'relative';
+  
+  // Add toxic flag badge
+  const flagBadge = document.createElement('span');
+  flagBadge.className = 'safeplayai-toxic-badge';
+  flagBadge.textContent = '⚠️ TOXIC';
+  flagBadge.style.cssText = `
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    background: #f44336;
+    color: white;
+    font-size: 10px;
+    font-weight: bold;
+    padding: 2px 6px;
+    border-radius: 10px;
+    z-index: 10000;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    pointer-events: none;
+  `;
+  
+  // Insert badge
+  if (element.parentElement) {
+    element.parentElement.style.position = 'relative';
+    element.appendChild(flagBadge);
+  } else {
+    element.appendChild(flagBadge);
+  }
+  
+  console.log('[SafePlayAI] ✅ Toxic message flagged in DOM:', element.textContent.substring(0, 50));
+}
+
+// Update popup stats
 function updatePopupStats() {
   chrome.runtime.sendMessage({
     type: 'UPDATE_STATS',
@@ -206,166 +445,394 @@ function updatePopupStats() {
   });
 }
 
-// MAIN SCANNING FUNCTION - Simple and reliable
-async function scanPage() {
-  console.log('[SafePlayAI] Scanning page...');
-  
-  // Check if it's a game page
-=======
-  // Check for game-like elements
-  const gameElements = document.querySelectorAll('canvas, .game, .play, [class*="game"], [id*="game"]');
-  if (gameElements.length > 0) {
-    console.log('[SafePlayAI] Game detected via DOM elements:', gameElements.length);
-    return true;
-  }
-  
-  console.log('[SafePlayAI] Not a game page');
-  return false;
-}
-
-function extractVisibleText() {
-  let text = '';
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
-  let node;
-  while ((node = walker.nextNode())) {
-    if (node.parentNode && 
-        getComputedStyle(node.parentNode).visibility !== 'hidden' && 
-        getComputedStyle(node.parentNode).display !== 'none') {
-      text += node.textContent + ' ';
-    }
-  }
-  return text.trim();
-}
-
-function ruleBasedDetect(text) {
-  const toxicWords = [
-    'bitch', 'fuck', 'shit', 'ass', 'dick', 'pussy', 'whore', 'slut',
-    'kill yourself', 'kill urself', 'kys', 'stfu', 'gtfo', 'fuck you',
-    'you suck', 'youre ugly', 'kill yourself', 'i hate you'
-  ];
-  
-  const results = [];
-  for (const word of toxicWords) {
-    if (text.toLowerCase().includes(word.toLowerCase())) {
-      results.push({ label: 'toxic', match: word });
-    }
-  }
-  return results;
-}
-
-async function reportToParentApp(incidentType, detectedText, confidence) {
-  try {
-    const response = await fetch('https://safeplayai-backend-v83k.onrender.com/api/report', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        type: incidentType,
-        text: detectedText,
-        confidence: confidence,
-        source: 'web_extension',
-        timestamp: new Date().toISOString(),
-        url: window.location.href,
-        window_title: document.title
-      })
-    });
-    
-    if (response.ok) {
-      console.log('[SafePlayAI] Incident reported to parent backend');
-      incidentsToday++;
-      updatePopupStats();
-    }
-  } catch (err) {
-    console.log('[SafePlayAI] Failed to report incident:', err);
-  }
-}
-
-function updatePopupStats() {
-  try {
-    chrome.runtime.sendMessage({
-      type: 'UPDATE_STATS',
-      data: {
-        pagesScanned: pagesScanned,
-        incidentsToday: incidentsToday,
-        isGamePage: isGamePage
-      }
-    });
-    console.log('[SafePlayAI] Stats updated:', { pagesScanned, incidentsToday, isGamePage });
-  } catch (err) {
-    console.log('[SafePlayAI] Failed to update stats:', err);
-  }
-}
-
-function scanPage() {
-  const currentUrl = window.location.href;
-  
-  // Only scan if URL has changed or it's been more than 10 seconds
-  if (currentUrl === lastScannedUrl) {
-    console.log('[SafePlayAI] URL already scanned, skipping...');
+// Monitor chat in real-time using MutationObserver
+function startChatMonitoring() {
+  if (chatObserver) {
+    console.log('[SafePlayAI] Chat monitoring already active');
     return;
   }
+
+  console.log('[SafePlayAI] Starting real-time chat monitoring...');
   
-  console.log('[SafePlayAI] Scanning page...');
+  // Find chat container
+  const chatContainer = findChatContainer();
   
-  // Update game page detection
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
-  isGamePage = detectGamePage();
+  if (!chatContainer) {
+    console.log('[SafePlayAI] Chat container not found, will retry...');
+    // Retry after a delay (page might still be loading)
+    setTimeout(() => {
+      startChatMonitoring();
+    }, 2000);
+    return;
+  }
+
+  // Process existing messages
+  const existingMessages = extractChatMessages(chatContainer);
+  console.log('[SafePlayAI] Found', existingMessages.length, 'existing messages');
   
-  if (isGamePage) {
-    console.log('[SafePlayAI] Game page detected, scanning for toxic content');
+  existingMessages.forEach(msg => {
+    processedMessages.add(msg.hash);
+  });
+
+  // Helper function to process a new message (defined before use)
+  function processNewMessage(element) {
+    // Accept P, DIV, SPAN, or any element with text
+    if (!element) return;
     
-<<<<<<< HEAD
-    // Extract text
-    const pageText = extractText();
-    console.log('[SafePlayAI] Extracted text length:', pageText.length);
+    // Check if it's a valid element type
+    const validTags = ['P', 'DIV', 'SPAN', 'LI'];
+    if (!validTags.includes(element.tagName)) {
+      // If it's not a standard element, check if it has direct text content
+      const text = element.textContent?.trim() || '';
+      if (text.length < 3) return;
+    }
     
-    if (pageText.length > 10) {
-      // Detect toxic content
-      const toxicResults = detectToxicContent(pageText);
-      
-      if (toxicResults.length > 0) {
-        console.log('[SafePlayAI] 🚨 TOXIC CONTENT FOUND:', toxicResults);
-        
-        // Report each incident
-        for (const result of toxicResults) {
-          await reportIncident(result.word);
+    // Mark as processed to avoid duplicates
+    if (element.classList.contains('safeplayai-processed')) {
+      return;
+    }
+    element.classList.add('safeplayai-processed');
+    
+    // Check for skribbl.io structure: <p><b>username: </b><span>message</span></p>
+    const boldTag = element.querySelector('b');
+    const spanTag = element.querySelector('span');
+    
+    let messageText = '';
+    let username = '';
+    let fullText = '';
+    
+    if (boldTag && spanTag && element.tagName === 'P') {
+      // This is skribbl.io structure
+      username = boldTag.textContent.replace(':', '').trim();
+      messageText = spanTag.textContent.trim();
+      fullText = element.textContent.trim();
+    } else {
+      // Fallback: extract from text content
+      fullText = element.textContent?.trim() || '';
+      if (fullText.includes(':')) {
+        const parts = fullText.split(':');
+        if (parts.length > 1) {
+          username = parts[0].trim();
+          messageText = parts.slice(1).join(':').trim();
         }
       } else {
-        console.log('[SafePlayAI] No toxic content detected');
-=======
-    // Extract text from page
-    const pageText = extractVisibleText();
-    console.log('[SafePlayAI] Extracted text length:', pageText.length);
-    
-    if (pageText.length > 10) { // Only scan if there's meaningful text
-      // Detect toxic content
-      const toxicResults = ruleBasedDetect(pageText);
-      
-      if (toxicResults.length > 0) {
-        console.log('[SafePlayAI] Toxic content detected:', toxicResults);
-        
-        // Report each incident
-        for (const result of toxicResults) {
-          reportToParentApp('toxic', result.match, 0.9);
-        }
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
+        messageText = fullText;
       }
     }
     
-    pagesScanned++;
-<<<<<<< HEAD
-    await saveStats();
+    if (messageText.length < 1) return;
+    
+    console.log('[SafePlayAI] 📨 Processing message element:', fullText);
+    
+    // Filter out system messages
+    const lowerText = fullText.toLowerCase();
+    const systemPatterns = [
+      'drawing now', 'joined the room', 'left the room',
+      'the word was', 'guessed the word', 'is now the room owner',
+      'copied room link', 'round', 'points', 'choosing a word',
+      'copied room link to clipboard', 'is drawing', 'has left', 'has joined',
+      'liked the drawing', 'disliked the drawing'
+    ];
+    
+    const isSystemMessage = systemPatterns.some(pattern => lowerText.includes(pattern));
+    
+    if (isSystemMessage) {
+      console.log('[SafePlayAI] ⏭️ Skipping system message:', fullText.substring(0, 30));
+      return;
+    }
+    
+    const hash = hashString(fullText);
+    
+    // Skip if already processed
+    if (processedMessages.has(hash)) {
+      console.log('[SafePlayAI] ⏭️ Message already processed:', fullText.substring(0, 30));
+      return;
+    }
+    
+    // Mark as processed
+    processedMessages.add(hash);
+    
+    console.log('[SafePlayAI] ✅✅✅ NEW CHAT MESSAGE DETECTED ✅✅✅:', fullText);
+    console.log('[SafePlayAI] Extracted:', { username, messageText, fullText });
+    
+    // Check for toxicity on the message part
+    const toxicResults = detectToxicContent(messageText);
+    
+    if (toxicResults.length > 0) {
+      console.log('[SafePlayAI] 🚨🚨🚨 TOXIC CONTENT DETECTED! 🚨🚨🚨');
+      console.log('[SafePlayAI] Full message:', text);
+      console.log('[SafePlayAI] Message part:', messageText);
+      console.log('[SafePlayAI] Detected phrases:', toxicResults.map(r => r.word).join(', '));
+      
+      toxicResults.forEach(result => {
+        result.element = element;
+        result.originalText = text;
+        result.username = username;
+        reportIncident(result);
+      });
+    } else {
+      console.log('[SafePlayAI] ✅ Message is clean:', messageText);
+    }
+  }
+
+  // Set up MutationObserver to watch for new messages
+  chatObserver = new MutationObserver((mutations) => {
+    console.log('[SafePlayAI] 🔄 MutationObserver triggered, mutations:', mutations.length);
+    
+    let totalAddedNodes = 0;
+    mutations.forEach((mutation) => {
+      if (mutation.addedNodes.length > 0) {
+        totalAddedNodes += mutation.addedNodes.length;
+        console.log('[SafePlayAI] 📝 Mutation added', mutation.addedNodes.length, 'nodes. Type:', mutation.type);
+      }
+    });
+    
+    if (totalAddedNodes > 0) {
+      console.log('[SafePlayAI] 📝 Total added nodes across all mutations:', totalAddedNodes);
+    }
+    
+    mutations.forEach((mutation) => {
+      mutation.addedNodes.forEach((node) => {
+        // Handle both direct elements and text nodes
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          console.log('[SafePlayAI] 📝 Processing added node:', node.tagName, node.className);
+          
+          // Check if this is a <p> tag (skribbl.io chat messages are in <p> tags)
+          if (node.tagName === 'P') {
+            // Check for skribbl.io structure: <p><b>username: </b><span>message</span></p>
+            const boldTag = node.querySelector('b');
+            const spanTag = node.querySelector('span');
+            if (boldTag && spanTag) {
+              console.log('[SafePlayAI] 📝 Found skribbl.io message structure in <p> tag');
+              processNewMessage(node);
+            } else {
+              // Fallback: check if it has colon (username: message format)
+              const text = node.textContent?.trim() || '';
+              if (text.length > 3 && text.includes(':')) {
+                console.log('[SafePlayAI] 📝 Found message <p> tag with colon:', text.substring(0, 50));
+                processNewMessage(node);
+              }
+            }
+          }
+          // Check if it contains message elements
+          else if (node.querySelectorAll) {
+            // Check for paragraphs with skribbl.io structure
+            const paragraphs = node.querySelectorAll('p');
+            if (paragraphs.length > 0) {
+              console.log('[SafePlayAI] Found', paragraphs.length, 'paragraphs in added node');
+              paragraphs.forEach(p => {
+                if (!p.classList.contains('safeplayai-processed')) {
+                  const boldTag = p.querySelector('b');
+                  const spanTag = p.querySelector('span');
+                  if (boldTag && spanTag) {
+                    console.log('[SafePlayAI] 📝 Processing skribbl.io message from added node');
+                    processNewMessage(p);
+                  } else {
+                    const text = p.textContent?.trim() || '';
+                    if (text.length > 3 && text.includes(':')) {
+                      console.log('[SafePlayAI] 📝 Processing paragraph from added node:', text.substring(0, 50));
+                      processNewMessage(p);
+                    }
+                  }
+                }
+              });
+            }
+          }
+        } else if (node.nodeType === Node.TEXT_NODE) {
+          const text = node.textContent?.trim() || '';
+          if (text.length > 3) {
+            console.log('[SafePlayAI] 📝 Found text node:', text.substring(0, 50));
+            // Try to find parent element
+            if (node.parentElement) {
+              processNewMessage(node.parentElement);
+            }
+          }
+        }
+      });
+    });
+    
+    // Also check all paragraphs in container for any new ones (backup check)
+    const allParagraphs = chatContainer.querySelectorAll('p');
+    console.log('[SafePlayAI] 🔄 MutationObserver backup: Checking', allParagraphs.length, 'total paragraphs');
+    allParagraphs.forEach((p, index) => {
+      if (!p.classList.contains('safeplayai-processed')) {
+        // Check for skribbl.io structure first
+        const boldTag = p.querySelector('b');
+        const spanTag = p.querySelector('span');
+        
+        if (boldTag && spanTag) {
+          // This is a skribbl.io message
+          const fullText = p.textContent.trim();
+          const lowerText = fullText.toLowerCase();
+          const isSystem = lowerText.includes('drawing now') || 
+                          lowerText.includes('joined the room') ||
+                          lowerText.includes('left the room') ||
+                          lowerText.includes('the word was') ||
+                          lowerText.includes('guessed the word') ||
+                          lowerText.includes('liked the drawing') ||
+                          lowerText.includes('disliked the drawing');
+          if (!isSystem) {
+            console.log('[SafePlayAI] 🔄 MutationObserver found unprocessed skribbl.io message #' + index + ':', fullText.substring(0, 50));
+            processNewMessage(p);
+          }
+        } else {
+          // Fallback: check text content
+          const text = p.textContent.trim();
+          if (text.length > 3 && text.includes(':')) {
+            const lowerText = text.toLowerCase();
+            const isSystem = lowerText.includes('drawing now') || 
+                            lowerText.includes('joined the room') ||
+                            lowerText.includes('left the room') ||
+                            lowerText.includes('the word was');
+            if (!isSystem) {
+              console.log('[SafePlayAI] 🔄 MutationObserver found unprocessed paragraph #' + index + ':', text.substring(0, 50));
+              processNewMessage(p);
+            }
+          }
+        }
+      }
+    });
+  });
+
+  // Start observing with comprehensive options
+  chatObserver.observe(chatContainer, {
+    childList: true,      // Watch for added/removed child nodes
+    subtree: true,        // Watch all descendants, not just direct children
+    characterData: true,  // Watch for text changes
+    attributes: false,    // Don't need attribute changes
+    attributeOldValue: false
+  });
+  
+  console.log('[SafePlayAI] 👀 MutationObserver configured with:', {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    container: chatContainer.tagName,
+    containerClasses: chatContainer.className
+  });
+  
+  // Also set up a periodic check as backup (every 1 second - more aggressive)
+  const backupCheckInterval = setInterval(() => {
+    console.log('[SafePlayAI] 🔄 Running periodic backup check...');
+    const allParagraphs = chatContainer.querySelectorAll('p');
+    console.log('[SafePlayAI] Found', allParagraphs.length, 'total paragraphs in container');
+    
+    let foundNew = false;
+    allParagraphs.forEach((p, index) => {
+      const isProcessed = p.classList.contains('safeplayai-processed');
+      
+      if (!isProcessed) {
+        // Check for skribbl.io structure: <p><b>username: </b><span>message</span></p>
+        const boldTag = p.querySelector('b');
+        const spanTag = p.querySelector('span');
+        
+        if (boldTag && spanTag) {
+          // This is a skribbl.io message structure
+          const fullText = p.textContent.trim();
+          const lowerText = fullText.toLowerCase();
+          const isSystem = lowerText.includes('drawing now') || 
+                          lowerText.includes('joined the room') ||
+                          lowerText.includes('left the room') ||
+                          lowerText.includes('the word was') ||
+                          lowerText.includes('guessed the word') ||
+                          lowerText.includes('liked the drawing') ||
+                          lowerText.includes('disliked the drawing');
+          
+          if (!isSystem) {
+            const messageText = spanTag.textContent.trim();
+            if (messageText.length > 0) {
+              console.log('[SafePlayAI] 🔄 Backup check found unprocessed skribbl.io message:', fullText.substring(0, 50));
+              console.log('[SafePlayAI] Paragraph index:', index, 'Message:', messageText);
+              foundNew = true;
+              processNewMessage(p);
+            }
+          }
+        } else {
+          // Fallback: check text content
+          const text = p.textContent.trim();
+          if (text.length > 3 && text.includes(':')) {
+            const lowerText = text.toLowerCase();
+            const isSystem = lowerText.includes('drawing now') || 
+                            lowerText.includes('joined the room') ||
+                            lowerText.includes('left the room') ||
+                            lowerText.includes('the word was') ||
+                            lowerText.includes('guessed the word');
+            
+            if (!isSystem) {
+              console.log('[SafePlayAI] 🔄 Backup check found unprocessed paragraph:', text.substring(0, 50));
+              foundNew = true;
+              processNewMessage(p);
+            }
+          }
+        }
+      }
+    });
+    
+    if (!foundNew) {
+      console.log('[SafePlayAI] 🔄 Periodic check: No new messages found (checked', allParagraphs.length, 'paragraphs)');
+    }
+  }, 1000); // Check every 1 second instead of 2
+  
+  // Store interval ID for cleanup
+  chatObserver._backupInterval = backupCheckInterval;
+
+  console.log('[SafePlayAI] ✅ Real-time chat monitoring active');
+  pagesScanned++;
+  isGamePage = true;
+  updatePopupStats();
+}
+
+// Stop chat monitoring
+function stopChatMonitoring() {
+  if (chatObserver) {
+    chatObserver.disconnect();
+    if (chatObserver._backupInterval) {
+      clearInterval(chatObserver._backupInterval);
+    }
+    chatObserver = null;
+    console.log('[SafePlayAI] Chat monitoring stopped');
+  }
+}
+
+// Initialize extension
+async function initialize() {
+  console.log('[SafePlayAI] Initializing for skribbl.io...');
+  
+  // Load stats
+  await loadStats();
+  
+  // Check if we're on skribbl.io
+  if (isSkribblPage()) {
+    console.log('[SafePlayAI] skribbl.io detected!');
+    isGamePage = true;
+    
+    // Wait for page to load, then start monitoring
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => {
+        setTimeout(startChatMonitoring, 1000);
+      });
+    } else {
+      setTimeout(startChatMonitoring, 1000);
+    }
+    
+    // Also monitor for navigation (SPA)
+    let lastUrl = location.href;
+    new MutationObserver(() => {
+      const url = location.href;
+      if (url !== lastUrl) {
+        lastUrl = url;
+        console.log('[SafePlayAI] Page navigation detected, restarting monitoring...');
+        stopChatMonitoring();
+        processedMessages.clear();
+        setTimeout(startChatMonitoring, 1000);
+      }
+    }).observe(document, { subtree: true, childList: true });
+    
   } else {
-    console.log('[SafePlayAI] Not a game page');
+    console.log('[SafePlayAI] Not on skribbl.io, monitoring disabled');
+    isGamePage = false;
   }
   
-=======
-    lastScannedUrl = currentUrl;
-  } else {
-    console.log('[SafePlayAI] Not a game page, skipping scan');
-  }
-  
-  // Always update popup stats
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
   updatePopupStats();
 }
 
@@ -374,45 +841,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   console.log('[SafePlayAI] Received message:', message);
   
   if (message.type === 'GET_STATS') {
-<<<<<<< HEAD
-    isGamePage = detectGamePage();
+    isGamePage = isSkribblPage();
     updatePopupStats();
     
-=======
-    // Force update game page detection and stats
-    isGamePage = detectGamePage();
-    updatePopupStats();
-    
-    // Send immediate response
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
     sendResponse({
       data: {
         pagesScanned: pagesScanned,
         incidentsToday: incidentsToday,
-<<<<<<< HEAD
         isGamePage: isGamePage,
         enhancedDetectionActive: true
       }
     });
     return true;
   }
+  
+  if (message.type === 'RESTART_MONITORING') {
+    stopChatMonitoring();
+    processedMessages.clear();
+    setTimeout(startChatMonitoring, 500);
+    sendResponse({ success: true });
+    return true;
+  }
 });
-
-// Initialize extension
-async function initialize() {
-  console.log('[SafePlayAI] Initializing simple working version...');
-  
-  // Load stats
-  await loadStats();
-  
-  // Initial scan
-  await scanPage();
-  
-  // Scan every 10 seconds
-  setInterval(scanPage, 10000);
-  
-  console.log('[SafePlayAI] Simple version initialized and running');
-}
 
 // Start the extension
 initialize();
@@ -429,7 +879,8 @@ window.simulateIncident = async function(testText) {
   console.log('[SafePlayAI Test] Simulating incident with:', testText);
   const results = detectToxicContent(testText);
   if (results.length > 0) {
-    await reportIncident(results[0].word);
+    results[0].element = document.body;
+    await reportIncident(results[0]);
     console.log('[SafePlayAI Test] ✅ Incident simulated!');
   } else {
     console.log('[SafePlayAI Test] ❌ No toxic content found');
@@ -441,50 +892,17 @@ window.resetStats = async function() {
   console.log('[SafePlayAI Test] Stats reset to 0');
 };
 
+window.restartMonitoring = function() {
+  stopChatMonitoring();
+  processedMessages.clear();
+  setTimeout(startChatMonitoring, 500);
+  console.log('[SafePlayAI Test] Monitoring restarted');
+};
+
 console.log('[SafePlayAI] Test functions available:');
 console.log('  - testDetection("text") - Test detection');
 console.log('  - simulateIncident("text") - Simulate incident');
-console.log('  - resetStats() - Reset stats to 0'); 
-=======
-        isGamePage: isGamePage
-      }
-    });
-    return true; // Keep message channel open for async response
-  }
-});
+console.log('  - resetStats() - Reset stats to 0');
+console.log('  - restartMonitoring() - Restart chat monitoring');
 
-// Listen for page changes (SPA navigation)
-let currentUrl = window.location.href;
-function checkForPageChange() {
-  if (window.location.href !== currentUrl) {
-    console.log('[SafePlayAI] Page changed, re-scanning...');
-    currentUrl = window.location.href;
-    lastScannedUrl = ''; // Reset last scanned URL to allow new scan
-    scanPage();
-  }
-}
 
-// Initial scan
-console.log('[SafePlayAI] Starting initial scan...');
-scanPage();
-
-// Set up periodic scanning and page change detection (reduced frequency)
-setInterval(() => {
-  checkForPageChange();
-  // Only scan if it's a game page and we haven't scanned this URL recently
-  if (isGamePage && window.location.href !== lastScannedUrl) {
-    scanPage();
-  }
-}, 10000); // Check every 10 seconds instead of 5
-
-// Also listen for popstate (back/forward navigation)
-window.addEventListener('popstate', () => {
-  console.log('[SafePlayAI] Navigation detected, re-scanning...');
-  setTimeout(() => {
-    lastScannedUrl = ''; // Reset to allow new scan
-    scanPage();
-  }, 100); // Small delay to let page load
-});
-
-console.log('[SafePlayAI] Extension initialized and running'); 
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
