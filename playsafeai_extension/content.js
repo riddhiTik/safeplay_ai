@@ -351,113 +351,159 @@ function detectToxicContent(text) {
 
 // Report toxic incident
 async function reportIncident(toxicResult) {
-  const messageHash = hashString(toxicResult.originalText);
-  
-  // Avoid duplicate reports
-  if (processedMessages.has(messageHash)) {
-    return;
-  }
-  
-  processedMessages.add(messageHash);
-  incidentsToday++;
-  
-  console.log('[SafePlayAI] 🚨 TOXIC CONTENT DETECTED:', toxicResult.word);
-  console.log('[SafePlayAI] Message:', toxicResult.originalText);
-  console.log('[SafePlayAI] Total incidents today:', incidentsToday);
-  
-  // Save immediately
-  await saveStats();
-  
-  // Update popup
-  updatePopupStats();
-  
-  // Show notification
-  chrome.runtime.sendMessage({
-    type: 'TOXICITY_ALERT',
-    text: `Toxic content detected: "${toxicResult.word}"`,
-    message: toxicResult.originalText,
-    url: window.location.href
-  });
+  try {
+    if (!toxicResult || !toxicResult.originalText) {
+      console.error('[SafePlayAI] ⚠️ Invalid toxicResult:', toxicResult);
+      return;
+    }
+    
+    const messageHash = hashString(toxicResult.originalText);
+    
+    // Avoid duplicate reports
+    if (processedMessages.has(messageHash)) {
+      console.log('[SafePlayAI] ⏭️ Incident already reported for:', toxicResult.originalText.substring(0, 30));
+      return;
+    }
+    
+    processedMessages.add(messageHash);
+    incidentsToday++;
+    
+    console.log('[SafePlayAI] 🚨 TOXIC CONTENT DETECTED:', toxicResult.word);
+    console.log('[SafePlayAI] Message:', toxicResult.originalText);
+    console.log('[SafePlayAI] Total incidents today:', incidentsToday);
+    console.log('[SafePlayAI] Element:', toxicResult.element);
+    
+    // Save immediately
+    await saveStats();
+    
+    // Update popup
+    updatePopupStats();
+    
+    // Show notification
+    try {
+      chrome.runtime.sendMessage({
+        type: 'TOXICITY_ALERT',
+        text: `Toxic content detected: "${toxicResult.word}"`,
+        message: toxicResult.originalText,
+        url: window.location.href
+      });
+    } catch (e) {
+      console.error('[SafePlayAI] Error sending notification:', e);
+    }
 
-  // Visual indicator on the page - flag the toxic message in DOM
-  if (toxicResult.element) {
-    console.log('[SafePlayAI] 🎨 Calling highlightToxicMessage with element:', toxicResult.element);
-    highlightToxicMessage(toxicResult.element, toxicResult.originalText);
-  } else {
-    console.log('[SafePlayAI] ⚠️ No element provided for highlighting');
+    // Visual indicator on the page - flag the toxic message in DOM
+    if (toxicResult.element) {
+      console.log('[SafePlayAI] 🎨 Calling highlightToxicMessage with element:', toxicResult.element);
+      console.log('[SafePlayAI] Element type:', typeof toxicResult.element);
+      console.log('[SafePlayAI] Element tagName:', toxicResult.element.tagName);
+      highlightToxicMessage(toxicResult.element, toxicResult.originalText);
+    } else {
+      console.log('[SafePlayAI] ⚠️ No element provided for highlighting');
+      console.log('[SafePlayAI] toxicResult keys:', Object.keys(toxicResult));
+    }
+  } catch (error) {
+    console.error('[SafePlayAI] ❌ Error in reportIncident:', error);
+    console.error('[SafePlayAI] Error stack:', error.stack);
+    console.error('[SafePlayAI] toxicResult:', toxicResult);
   }
 }
 
 // Highlight toxic message on page with persistent flag
 function highlightToxicMessage(element, originalText) {
-  if (!element) {
-    console.log('[SafePlayAI] ⚠️ Cannot highlight: element is null');
-    return;
-  }
-  
-  // Check if already flagged
-  if (element.classList.contains('safeplayai-toxic-flagged')) {
-    console.log('[SafePlayAI] ⏭️ Message already flagged, skipping');
-    return; // Already flagged
-  }
-  
-  console.log('[SafePlayAI] 🎨 Flagging toxic message in DOM...');
-  console.log('[SafePlayAI] Element:', element);
-  console.log('[SafePlayAI] Element tag:', element.tagName);
-  console.log('[SafePlayAI] Element text:', element.textContent?.substring(0, 50));
-  
-  // Add persistent class
-  element.classList.add('safeplayai-toxic-flagged');
-  
-  // Add visual indicator styles (red border, light red background)
-  element.style.border = '2px solid #f44336';
-  element.style.backgroundColor = '#ffebee';
-  element.style.borderRadius = '4px';
-  element.style.padding = '2px 4px';
-  element.style.position = 'relative';
-  element.style.margin = '2px 0';
-  
-  // Make sure parent can contain absolutely positioned badge
-  if (element.parentElement) {
-    const parentPos = window.getComputedStyle(element.parentElement).position;
-    if (parentPos === 'static') {
-      element.parentElement.style.position = 'relative';
+  try {
+    if (!element) {
+      console.error('[SafePlayAI] ⚠️ Cannot highlight: element is null or undefined');
+      return;
     }
+    
+    // Verify element is a DOM element
+    if (!element.nodeType || element.nodeType !== Node.ELEMENT_NODE) {
+      console.error('[SafePlayAI] ⚠️ Invalid element type:', typeof element, element);
+      return;
+    }
+    
+    // Check if already flagged
+    if (element.classList && element.classList.contains('safeplayai-toxic-flagged')) {
+      console.log('[SafePlayAI] ⏭️ Message already flagged, skipping');
+      return; // Already flagged
+    }
+    
+    console.log('[SafePlayAI] 🎨 Flagging toxic message in DOM...');
+    console.log('[SafePlayAI] Element:', element);
+    console.log('[SafePlayAI] Element tag:', element.tagName);
+    console.log('[SafePlayAI] Element classes:', element.className);
+    console.log('[SafePlayAI] Element text:', element.textContent?.substring(0, 50));
+    console.log('[SafePlayAI] Original text:', originalText);
+    
+    // Add persistent class
+    if (element.classList) {
+      element.classList.add('safeplayai-toxic-flagged');
+    }
+    
+    // Add visual indicator styles (red border, light red background)
+    element.style.border = '2px solid #f44336';
+    element.style.backgroundColor = '#ffebee';
+    element.style.borderRadius = '4px';
+    element.style.padding = '2px 4px';
+    element.style.position = 'relative';
+    element.style.margin = '2px 0';
+    element.style.display = 'block'; // Ensure it's a block element
+    
+    // Make sure parent can contain absolutely positioned badge
+    if (element.parentElement) {
+      const parentPos = window.getComputedStyle(element.parentElement).position;
+      if (parentPos === 'static') {
+        element.parentElement.style.position = 'relative';
+      }
+    }
+    
+    // Remove existing badge if any
+    const existingBadge = element.querySelector('.safeplayai-toxic-badge');
+    if (existingBadge) {
+      existingBadge.remove();
+    }
+    
+    // Add toxic flag badge
+    const flagBadge = document.createElement('span');
+    flagBadge.className = 'safeplayai-toxic-badge';
+    flagBadge.textContent = '⚠️ TOXIC';
+    flagBadge.style.cssText = `
+      position: absolute;
+      top: -10px;
+      right: -10px;
+      background: #f44336;
+      color: white;
+      font-size: 10px;
+      font-weight: bold;
+      padding: 3px 8px;
+      border-radius: 12px;
+      z-index: 10000;
+      box-shadow: 0 2px 6px rgba(244, 67, 54, 0.5);
+      pointer-events: none;
+      white-space: nowrap;
+      border: 1px solid #d32f2f;
+    `;
+    
+    // Insert badge
+    element.appendChild(flagBadge);
+    
+    // Force a reflow to ensure styles are applied
+    void element.offsetHeight;
+    
+    console.log('[SafePlayAI] ✅✅✅ Toxic message flagged in DOM! ✅✅✅');
+    console.log('[SafePlayAI] Message:', originalText || element.textContent?.substring(0, 50));
+    console.log('[SafePlayAI] Badge added:', flagBadge);
+    console.log('[SafePlayAI] Element styles applied:', {
+      border: element.style.border,
+      backgroundColor: element.style.backgroundColor,
+      position: element.style.position
+    });
+  } catch (error) {
+    console.error('[SafePlayAI] ❌ Error in highlightToxicMessage:', error);
+    console.error('[SafePlayAI] Error stack:', error.stack);
+    console.error('[SafePlayAI] Element:', element);
+    console.error('[SafePlayAI] Original text:', originalText);
   }
-  
-  // Remove existing badge if any
-  const existingBadge = element.querySelector('.safeplayai-toxic-badge');
-  if (existingBadge) {
-    existingBadge.remove();
-  }
-  
-  // Add toxic flag badge
-  const flagBadge = document.createElement('span');
-  flagBadge.className = 'safeplayai-toxic-badge';
-  flagBadge.textContent = '⚠️ TOXIC';
-  flagBadge.style.cssText = `
-    position: absolute;
-    top: -10px;
-    right: -10px;
-    background: #f44336;
-    color: white;
-    font-size: 10px;
-    font-weight: bold;
-    padding: 3px 8px;
-    border-radius: 12px;
-    z-index: 10000;
-    box-shadow: 0 2px 6px rgba(244, 67, 54, 0.5);
-    pointer-events: none;
-    white-space: nowrap;
-    border: 1px solid #d32f2f;
-  `;
-  
-  // Insert badge
-  element.appendChild(flagBadge);
-  
-  console.log('[SafePlayAI] ✅✅✅ Toxic message flagged in DOM! ✅✅✅');
-  console.log('[SafePlayAI] Message:', originalText || element.textContent?.substring(0, 50));
-  console.log('[SafePlayAI] Badge added:', flagBadge);
 }
 
 // Update popup stats
@@ -595,14 +641,30 @@ function startChatMonitoring() {
       console.log('[SafePlayAI] Element tag:', element.tagName);
       
       toxicResults.forEach(result => {
-        // Attach element and full text to result for DOM flagging
-        result.element = element;
-        result.originalText = fullText;
-        result.messageText = messageText;
-        result.username = username;
-        
-        console.log('[SafePlayAI] Reporting incident for:', result.word);
-        reportIncident(result);
+        try {
+          // Attach element and full text to result for DOM flagging
+          result.element = element;
+          result.originalText = fullText;
+          result.messageText = messageText;
+          result.username = username;
+          
+          console.log('[SafePlayAI] Reporting incident for:', result.word);
+          console.log('[SafePlayAI] Element attached:', result.element);
+          console.log('[SafePlayAI] Full text attached:', result.originalText);
+          
+          // Immediately flag in DOM (don't wait for async reportIncident)
+          if (element && element.nodeType === Node.ELEMENT_NODE) {
+            console.log('[SafePlayAI] 🎨 Immediately flagging element in DOM...');
+            highlightToxicMessage(element, fullText);
+          }
+          
+          // Report incident (async, for stats/notifications)
+          reportIncident(result);
+        } catch (error) {
+          console.error('[SafePlayAI] ❌ Error processing toxic result:', error);
+          console.error('[SafePlayAI] Result:', result);
+          console.error('[SafePlayAI] Element:', element);
+        }
       });
     } else {
       console.log('[SafePlayAI] ✅ Message is clean:', messageText);
