@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SafePlayAI Test Page</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .test-container {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .test-result {
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 4px;
+        }
+        .test-result.pass {
+            background: #d4edda;
+            color: #155724;
+        }
+        .test-result.fail {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 5px;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        #console-output {
+            background: #1e1e1e;
+            color: #d4d4d4;
+            padding: 15px;
+            border-radius: 4px;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            max-height: 400px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+    <h1>🧪 SafePlayAI Extension Test Suite</h1>
+    <p>This page tests the SafePlayAI extension functionality on skribbl.io</p>
+    
+    <div class="test-container">
+        <h2>Test Controls</h2>
+        <button onclick="runAllTests()">Run All Tests</button>
+        <button onclick="clearConsole()">Clear Console</button>
+        <button onclick="openSkribbl()">Open skribbl.io in New Tab</button>
+    </div>
+    
+    <div class="test-container">
+        <h2>Console Output</h2>
+        <div id="console-output"></div>
+    </div>
+    
+    <div class="test-container">
+        <h2>Instructions</h2>
+        <ol>
+            <li>Click "Open skribbl.io in New Tab" to open the game</li>
+            <li>Join a game room on skribbl.io</li>
+            <li>Open the browser console (F12) on the skribbl.io tab</li>
+            <li>Paste the test script code into the console</li>
+            <li>Run <code>testSafePlayAI.runAllTests()</code> to test all functionality</li>
+        </ol>
+        <p><strong>Note:</strong> The test script needs to be injected into the skribbl.io page to work properly.</p>
+    </div>
+
+    <script>
+        // Capture console output
+        const originalLog = console.log;
+        const originalError = console.error;
+        const outputDiv = document.getElementById('console-output');
+        
+        function addToConsole(message, type = 'log') {
+            const timestamp = new Date().toLocaleTimeString();
+            const color = type === 'error' ? '#ff6b6b' : '#4ecdc4';
+            outputDiv.innerHTML += `<span style="color: ${color}">[${timestamp}] ${message}</span>\n`;
+            outputDiv.scrollTop = outputDiv.scrollHeight;
+        }
+        
+        console.log = function(...args) {
+            originalLog.apply(console, args);
+            addToConsole(args.join(' '), 'log');
+        };
+        
+        console.error = function(...args) {
+            originalError.apply(console, args);
+            addToConsole(args.join(' '), 'error');
+        };
+        
+        function clearConsole() {
+            outputDiv.innerHTML = '';
+        }
+        
+        function openSkribbl() {
+            window.open('https://skribbl.io', '_blank');
+            console.log('✅ Opened skribbl.io in new tab');
+            console.log('📝 Next steps:');
+            console.log('   1. Join a game room');
+            console.log('   2. Open browser console (F12)');
+            console.log('   3. Copy and paste the test script from test_script.js');
+            console.log('   4. Run: testSafePlayAI.runAllTests()');
+        }
+        
+        function runAllTests() {
+            console.log('⚠️ Tests must be run on the skribbl.io page itself.');
+            console.log('Please open skribbl.io and inject the test script there.');
+            openSkribbl();
+        }
+        
+        console.log('🧪 SafePlayAI Test Page Loaded');
+        console.log('Click "Open skribbl.io in New Tab" to begin testing');
+    </script>
+</body>
+</html>

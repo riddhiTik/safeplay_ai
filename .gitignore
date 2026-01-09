@@ -113,3 +113,5 @@ apply_*.py
 generate_*.py
 check_*.py
 test_*.sql
+
+content-bundle.js
