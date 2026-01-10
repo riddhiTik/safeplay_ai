@@ -6,6 +6,8 @@ let pagesScanned = 0;
 let isGamePage = false;
 let chatObserver = null;
 let processedMessages = new Set();
+let toxicMessages = new Map(); // Map of messageHash -> { fullText, messageText, username }
+let flagRestoreObserver = null; // Observer to restore flags when they're removed
 let currentGame = null;
 let chatContainer = null;
 
@@ -156,7 +158,7 @@ function detectGame() {
   // Try to detect by page structure
   const detected = detectGameByStructure();
   if (detected) {
-    console.log(`[SafePlayAI] 🎮 Detected game by structure: ${detected.name}`);
+        console.log(`[SafePlayAI] 🎮 Detected game by structure: ${detected.name}`);
     return detected;
   }
   
@@ -192,7 +194,7 @@ function detectGameByStructure() {
 // CHAT CONTAINER FINDER (Multiple Strategies)
 // ============================================================================
 
-async function findChatContainer(game) {
+function findChatContainer(game) {
   console.log('[SafePlayAI] 🔍 Searching for chat container...');
   
   // Strategy 0: If messageClass is specified, find containers with those elements directly
@@ -214,8 +216,11 @@ async function findChatContainer(game) {
         const count = element.querySelectorAll(`.${structure.messageClass}, [class*="${structure.messageClass}"]`).length;
         console.log(`[SafePlayAI] 🔍 Checking ${selector}: found ${count} messages`);
         if (count >= 2) {
-          console.log(`[SafePlayAI] ✅ Found chat container (${selector}): ${count} messages found`);
-          return element;
+          // Validate element is a valid DOM element
+          if (element && element.nodeType === Node.ELEMENT_NODE && typeof element.querySelectorAll === 'function') {
+            console.log(`[SafePlayAI] ✅ Found chat container (${selector}): ${count} messages found`);
+            return element;
+          }
         }
         // Keep the one with most messages even if < 2 (might be loading)
         if (!scrollElements || count > (scrollElements._count || 0)) {
@@ -226,7 +231,7 @@ async function findChatContainer(game) {
     }
     
     if (scrollElements && scrollElements._count > 0) {
-      console.log(`[SafePlayAI] ⚠️ div.scrollElements found but only has ${scrollElements._count} messages, continuing search...`);
+        console.log(`[SafePlayAI] ⚠️ div.scrollElements found but only has ${scrollElements._count} messages, continuing search...`);
     } else {
       console.log('[SafePlayAI] ⚠️ div.scrollElements not found, trying other methods...');
     }
@@ -272,11 +277,17 @@ async function findChatContainer(game) {
           const scrollCount = scrollElements.querySelectorAll(`.${structure.messageClass}, [class*="${structure.messageClass}"]`).length;
           console.log(`[SafePlayAI] 🔍 Re-checking div.scrollElements: ${scrollCount} messages`);
           if (scrollCount > maxCount) {
-            console.log(`[SafePlayAI] 🔄 Switching to div.scrollElements (${scrollCount} > ${maxCount} messages)`);
-            return scrollElements;
+            // Validate scrollElements is a valid DOM element
+            if (scrollElements && scrollElements.nodeType === Node.ELEMENT_NODE && typeof scrollElements.querySelectorAll === 'function') {
+              console.log(`[SafePlayAI] 🔄 Switching to div.scrollElements (${scrollCount} > ${maxCount} messages)`);
+              return scrollElements;
+            }
           }
         }
-        return bestContainer;
+        // Validate bestContainer is a valid DOM element
+        if (bestContainer && bestContainer.nodeType === Node.ELEMENT_NODE && typeof bestContainer.querySelectorAll === 'function') {
+          return bestContainer;
+        }
       }
     }
   }
@@ -286,12 +297,19 @@ async function findChatContainer(game) {
     try {
       const element = document.querySelector(selector);
       if (element) {
-        const messageCount = countChatMessages(element, game);
-        if (messageCount > 0) {
-          console.log(`[SafePlayAI] ✅ Found chat container with selector: ${selector} (${messageCount} messages)`);
-          return element;
+        // Validate it's a proper DOM element
+        if (element.nodeType === Node.ELEMENT_NODE && typeof element.querySelectorAll === 'function') {
+          // Check if container has the expected structure (even if no messages yet)
+          const hasStructure = checkContainerStructure(element, game);
+          if (hasStructure) {
+            const messageCount = countChatMessages(element, game);
+            console.log(`[SafePlayAI] ✅ Found chat container with selector: ${selector} (${messageCount > 0 ? ` - ${messageCount} messages` : ' - empty, will monitor for new messages'})`);
+            return element;
+          } else {
+            console.log(`[SafePlayAI] ⚠️ Selector found element but wrong structure: ${selector}`);
+          }
         } else {
-          console.log(`[SafePlayAI] ⚠️ Selector found element but no messages: ${selector}`);
+          console.log(`[SafePlayAI] ⚠️ Selector found element but it's not a valid DOM element: ${selector}`);
         }
       }
     } catch (e) {
@@ -302,20 +320,97 @@ async function findChatContainer(game) {
   // Strategy 2: Find by structure (look for containers with message-like elements)
   const structureContainer = findContainerByStructure(game);
   if (structureContainer) {
-    console.log('[SafePlayAI] ✅ Found chat container by structure');
-    return structureContainer;
+    // Validate structureContainer is a valid DOM element
+    if (structureContainer && structureContainer.nodeType === Node.ELEMENT_NODE && typeof structureContainer.querySelectorAll === 'function') {
+      console.log('[SafePlayAI] ✅ Found chat container by structure');
+      console.log('[SafePlayAI] 🔍 Container validation:', {
+        nodeType: structureContainer.nodeType,
+        hasQuerySelectorAll: typeof structureContainer.querySelectorAll,
+        tagName: structureContainer.tagName,
+        className: structureContainer.className || structureContainer.id || 'no class/id'
+      });
+      return structureContainer;
+    } else {
+      console.log('[SafePlayAI] ⚠️ Structure container found but is not a valid DOM element');
+      console.log('[SafePlayAI] 🔍 Container details:', {
+        exists: !!structureContainer,
+        nodeType: structureContainer?.nodeType,
+        hasQuerySelectorAll: typeof structureContainer?.querySelectorAll,
+        type: typeof structureContainer
+      });
+    }
   }
   
   // Strategy 3: Find by text patterns (look for containers with chat-like text)
   const patternContainer = findContainerByTextPatterns(game);
   if (patternContainer) {
-    console.log('[SafePlayAI] ✅ Found chat container by text patterns');
-    return patternContainer;
+    // Validate patternContainer is a valid DOM element
+    if (patternContainer.nodeType === Node.ELEMENT_NODE && typeof patternContainer.querySelectorAll === 'function') {
+      console.log('[SafePlayAI] ✅ Found chat container by text patterns');
+      return patternContainer;
+    } else {
+      console.log('[SafePlayAI] ⚠️ Pattern container found but is not a valid DOM element');
+    }
   }
   
-  // Strategy 4: Fallback - use body but log warning
-  console.log('[SafePlayAI] ⚠️ Using document.body as chat container (fallback)');
-  return document.body;
+  // Strategy 4: No fallback - return null to allow retry
+  console.log('[SafePlayAI] ⚠️ Chat container not found with any strategy');
+  console.log('[SafePlayAI] ⚠️ This is normal if you haven\'t joined a game room yet');
+  return null;
+}
+
+// Check if container has the expected structure for this game
+function checkContainerStructure(container, game) {
+  if (!container || typeof container.querySelectorAll !== 'function') {
+    return false;
+  }
+  
+  const structure = game.messageStructure;
+  
+  // For structured messages, check if container has elements matching the structure
+  if (structure.type === 'structured') {
+    if (structure.messageClass) {
+      // Check for message class elements
+      const hasMessages = container.querySelectorAll(`.${structure.messageClass}, [class*="${structure.messageClass}"]`).length > 0;
+      if (hasMessages) return true;
+    }
+    
+    // Check for container tag with username/message selectors
+    const containerTag = structure.containerTag === '*' ? 'p, div, span, li' : structure.containerTag;
+    const elements = container.querySelectorAll(containerTag);
+    
+    if (elements.length > 0) {
+      // Check if at least one element has the expected structure
+      for (const el of Array.from(elements).slice(0, 10)) { // Check first 10
+        if (structure.usernameSelector && el.querySelector(structure.usernameSelector)) {
+          return true;
+        }
+        if (structure.messageSelector && el.querySelector(structure.messageSelector)) {
+          return true;
+        }
+      }
+    }
+  }
+  
+  // For text-based, check if container has text with separator
+  if (structure.type === 'text-based' && structure.separator) {
+    const text = container.textContent || '';
+    if (text.includes(structure.separator)) {
+      return true;
+    }
+  }
+  
+  // If container exists and is a valid DOM element, accept it (will monitor for messages)
+  // This is a fallback - accept any valid container that's not body/document
+  if (container && 
+      container !== document.body && 
+      container !== document.documentElement &&
+      container.nodeType === Node.ELEMENT_NODE) {
+    console.log('[SafePlayAI] 🔍 Accepting container by fallback (valid element, not body/document)');
+    return true;
+  }
+  
+  return false;
 }
 
 // Count chat messages in a container
@@ -358,8 +453,13 @@ function findContainerByStructure(game) {
       });
       
       if (bestContainer) {
-        console.log(`[SafePlayAI] Found container by messageClass with ${maxCount} messages`);
-        return bestContainer;
+        // Validate container is a valid DOM element before returning
+        if (bestContainer.nodeType === Node.ELEMENT_NODE && typeof bestContainer.querySelectorAll === 'function') {
+          console.log(`[SafePlayAI] Found container by messageClass with ${maxCount} messages`);
+          return bestContainer;
+        } else {
+          console.log(`[SafePlayAI] ⚠️ Found container by messageClass but it's not a valid DOM element, skipping...`);
+        }
       }
     }
   }
@@ -406,8 +506,13 @@ function findContainerByStructure(game) {
     });
     
     if (chatLikeElements.length >= 2) {
-      console.log(`[SafePlayAI] Found container with ${chatLikeElements.length} chat-like elements`);
-      return container;
+      // Validate container is a valid DOM element before returning
+      if (container && container.nodeType === Node.ELEMENT_NODE && typeof container.querySelectorAll === 'function') {
+        console.log(`[SafePlayAI] Found container with ${chatLikeElements.length} chat-like elements`);
+        return container;
+      } else {
+        console.log(`[SafePlayAI] ⚠️ Found container but it's not a valid DOM element, skipping...`);
+      }
     }
   }
   
@@ -419,8 +524,27 @@ function findContainerByTextPatterns(game) {
   // Look for containers with multiple lines of text that look like chat
   const allDivs = Array.from(document.querySelectorAll('div'));
   
+  // Exclude very large containers (likely page wrappers)
+  const maxTextLength = 10000; // Max characters to consider
+  
   for (const div of allDivs) {
+    // Skip if it's too large (likely a page wrapper)
+    if (div === document.body || div === document.documentElement) {
+      continue;
+    }
+    
+    // Validate it's a proper DOM element
+    if (!div || div.nodeType !== Node.ELEMENT_NODE || typeof div.querySelectorAll !== 'function') {
+      continue;
+    }
+    
     const text = div.textContent || '';
+    
+    // Skip if text is too long (likely a page wrapper)
+    if (text.length > maxTextLength) {
+      continue;
+    }
+    
     const lines = text.split('\n').filter(line => line.trim().length > 0);
     
     // Check if it has multiple lines with colon separators (username: message)
@@ -430,8 +554,11 @@ function findContainerByTextPatterns(game) {
     });
     
     if (chatLikeLines.length >= 3) {
-      console.log(`[SafePlayAI] Found container with ${chatLikeLines.length} chat-like lines`);
-      return div;
+      // Double-check it's a valid DOM element before returning
+      if (div.nodeType === Node.ELEMENT_NODE && typeof div.querySelectorAll === 'function') {
+        console.log(`[SafePlayAI] Found container with ${chatLikeLines.length} chat-like lines`);
+        return div;
+      }
     }
   }
   
@@ -445,6 +572,12 @@ function findContainerByTextPatterns(game) {
 function extractChatMessages(container, game) {
   const messages = [];
   const structure = game.messageStructure;
+  
+  // Validate container is a valid DOM element
+  if (!container || typeof container.querySelectorAll !== 'function') {
+    console.error('[SafePlayAI] ❌ Invalid container in extractChatMessages:', container);
+    return messages;
+  }
   
   console.log(`[SafePlayAI] 🔍 Extracting messages (type: ${structure.type})...`);
   
@@ -480,6 +613,12 @@ function extractStructuredMessages(container, game) {
   const structure = game.messageStructure;
   const usernameSelector = structure.usernameSelector;
   const messageSelector = structure.messageSelector;
+  
+  // Validate container
+  if (!container || typeof container.querySelectorAll !== 'function') {
+    console.error('[SafePlayAI] ❌ Invalid container in extractStructuredMessages:', container);
+    return messages;
+  }
   
   // If messageClass is specified (e.g., gartic.io uses class="msg"), use it first
   let messageElements = [];
@@ -594,7 +733,7 @@ function extractStructuredMessages(container, game) {
     }
   });
   
-  console.log(`[SafePlayAI] 📦 Total structured messages extracted: ${messages.length}`);
+  console.log(`[SafePlayAI] 📋 Total structured messages extracted: ${messages.length}`);
   return messages;
 }
 
@@ -678,7 +817,7 @@ function extractConcatenatedTextMessages(container, game) {
     console.log(`[SafePlayAI] ✅ Extracted: ${username} -> "${messageText.substring(0, 50)}"`);
   }
   
-  console.log(`[SafePlayAI] 📦 Extracted ${messages.length} messages from concatenated text`);
+  console.log(`[SafePlayAI] 📋 Extracted ${messages.length} messages from concatenated text`);
   return messages;
 }
 
@@ -686,6 +825,12 @@ function extractConcatenatedTextMessages(container, game) {
 function extractTextBasedMessages(container, game) {
   const messages = [];
   const structure = game.messageStructure;
+  
+  // Validate container
+  if (!container || typeof container.querySelectorAll !== 'function') {
+    console.error('[SafePlayAI] ❌ Invalid container in extractTextBasedMessages:', container);
+    return messages;
+  }
   
   // If messageClass is specified (e.g., gartic.io uses class="msg"), use it first
   let messageElements = [];
@@ -792,7 +937,7 @@ function extractTextBasedMessages(container, game) {
     }
   });
   
-  console.log(`[SafePlayAI] 📦 Total messages extracted: ${messages.length}`);
+  console.log(`[SafePlayAI] 📋 Total messages extracted: ${messages.length}`);
   return messages;
 }
 
@@ -895,25 +1040,29 @@ function highlightToxicMessage(element, originalText, messageInfo = {}) {
       return; // Already flagged
     }
     
+    // Add data attribute to identify toxic messages even after re-render
+    const messageHash = hashString(originalText);
+    element.setAttribute('data-safeplayai-toxic', messageHash);
+    
     // Add class
     if (element.classList) {
       element.classList.add('safeplayai-toxic-flagged');
     }
     
-    // Apply styles (works with any element type)
-    element.style.border = '2px solid #f44336';
-    element.style.backgroundColor = '#ffebee';
-    element.style.borderRadius = '4px';
-    element.style.padding = '2px 4px';
-    element.style.position = 'relative';
-    element.style.margin = '2px 0';
-    element.style.display = element.style.display || 'block';
+    // Apply styles (works with any element type) - use !important to prevent override
+    element.style.setProperty('border', '2px solid #f44336', 'important');
+    element.style.setProperty('background-color', '#ffebee', 'important');
+    element.style.setProperty('border-radius', '4px', 'important');
+    element.style.setProperty('padding', '2px 4px', 'important');
+    element.style.setProperty('position', 'relative', 'important');
+    element.style.setProperty('margin', '2px 0', 'important');
+    element.style.setProperty('display', element.style.display || 'block', 'important');
     
     // Ensure parent can contain absolutely positioned badge
     if (element.parentElement) {
       const parentPos = window.getComputedStyle(element.parentElement).position;
       if (parentPos === 'static') {
-        element.parentElement.style.position = 'relative';
+        element.parentElement.style.setProperty('position', 'relative', 'important');
       }
     }
     
@@ -926,22 +1075,23 @@ function highlightToxicMessage(element, originalText, messageInfo = {}) {
     // Create and add badge
     const flagBadge = document.createElement('span');
     flagBadge.className = 'safeplayai-toxic-badge';
+    flagBadge.setAttribute('data-safeplayai-badge', messageHash);
     flagBadge.textContent = '⚠️ TOXIC';
     flagBadge.style.cssText = `
-      position: absolute;
-      top: -10px;
-      right: -10px;
-      background: #f44336;
-      color: white;
-      font-size: 10px;
-      font-weight: bold;
-      padding: 3px 8px;
-      border-radius: 12px;
-      z-index: 10000;
-      box-shadow: 0 2px 6px rgba(244, 67, 54, 0.5);
-      pointer-events: none;
-      white-space: nowrap;
-      border: 1px solid #d32f2f;
+      position: absolute !important;
+      top: -10px !important;
+      right: -10px !important;
+      background: #f44336 !important;
+      color: white !important;
+      font-size: 10px !important;
+      font-weight: bold !important;
+      padding: 3px 8px !important;
+      border-radius: 12px !important;
+      z-index: 10000 !important;
+      box-shadow: 0 2px 6px rgba(244, 67, 54, 0.5) !important;
+      pointer-events: none !important;
+      white-space: nowrap !important;
+      border: 1px solid #d32f2f !important;
     `;
     
     element.appendChild(flagBadge);
@@ -1072,6 +1222,8 @@ function processNewMessage(message, game) {
     
     if (!element || !messageText) return;
     
+    const messageHash = hashString(fullText);
+    
     // Check for toxic content
     const toxicResults = detectToxicContent(messageText);
     
@@ -1079,6 +1231,16 @@ function processNewMessage(message, game) {
       console.log('[SafePlayAI] 🚨🚨🚨 TOXIC CONTENT DETECTED! 🚨🚨🚨');
       console.log('[SafePlayAI] Message:', fullText);
       console.log('[SafePlayAI] Detected:', toxicResults.map(r => r.word).join(', '));
+      
+      // Store toxic message info for persistent flagging
+      toxicMessages.set(messageHash, {
+        fullText: fullText,
+        messageText: messageText,
+        username: username,
+        isConcatenated: isConcatenated,
+        startIndex: startIndex,
+        endIndex: endIndex
+      });
       
       // Immediately flag in DOM (pass message info for concatenated messages)
       highlightToxicMessage(element, fullText, {
@@ -1147,31 +1309,60 @@ function startChatMonitoring(game) {
   
   const findAndStart = () => {
     chatContainer = findChatContainer(game);
-    if (!chatContainer || chatContainer === document.body) {
+    
+    // Debug logging
+    console.log('[SafePlayAI] 🔍 findChatContainer returned:', chatContainer);
+    if (chatContainer) {
+      console.log('[SafePlayAI] 🔍 Container type:', typeof chatContainer);
+      console.log('[SafePlayAI] 🔍 Container tagName:', chatContainer.tagName);
+      console.log('[SafePlayAI] 🔍 Has querySelectorAll:', typeof chatContainer.querySelectorAll);
+      console.log('[SafePlayAI] 🔍 Container nodeType:', chatContainer.nodeType);
+    }
+    
+    if (!chatContainer) {
       retries++;
       if (retries < maxRetries) {
         console.log(`[SafePlayAI] Chat container not found, retrying (${retries}/${maxRetries})...`);
         setTimeout(findAndStart, 1000);
         return;
       } else {
-        console.log('[SafePlayAI] ⚠️ Could not find chat container after retries, using fallback');
-        chatContainer = document.body;
+        console.log('[SafePlayAI] ⚠️ Could not find chat container after retries');
+        console.log('[SafePlayAI] ⚠️ This might mean the page hasn\'t fully loaded or you haven\'t joined a game yet');
+        // Don't use document.body as fallback - it's too broad and causes issues
+        return;
       }
     }
     
-    if (!chatContainer) return;
+    // Validate container is a valid DOM element
+    if (!chatContainer) {
+      console.error('[SafePlayAI] ❌ Chat container is null or undefined');
+      return;
+    }
+    
+    // Check if it's a valid DOM element
+    if (!chatContainer || chatContainer.nodeType !== Node.ELEMENT_NODE) {
+      console.error('[SafePlayAI] ❌ Chat container is not an ELEMENT_NODE, nodeType:', chatContainer?.nodeType);
+      return;
+    }
+    
+    if (typeof chatContainer.querySelectorAll !== 'function') {
+      console.error('[SafePlayAI] ❌ Chat container is not a valid DOM element:', chatContainer);
+      console.error('[SafePlayAI] Container type:', typeof chatContainer);
+      console.error('[SafePlayAI] Container constructor:', chatContainer?.constructor?.name);
+      console.error('[SafePlayAI] Container nodeType:', chatContainer?.nodeType);
+      return;
+    }
+    
+    console.log('[SafePlayAI] ✅ Chat container validated:', chatContainer.tagName, chatContainer.className || chatContainer.id || 'no class/id');
     
     // Verify container still has messages
     const messageCount = countChatMessages(chatContainer, game);
     console.log(`[SafePlayAI] 📊 Chat container verified: ${messageCount} messages found`);
     
-    if (messageCount === 0 && chatContainer !== document.body) {
-      console.log('[SafePlayAI] ⚠️ Container has no messages, will retry...');
-      retries++;
-      if (retries < maxRetries) {
-        setTimeout(findAndStart, 1000);
-        return;
-      }
+    if (messageCount === 0) {
+      console.log('[SafePlayAI] ⚠️ Container has no messages yet - this is normal if you just joined');
+      console.log('[SafePlayAI] ⚠️ Monitoring will continue and detect messages as they appear');
+      // Continue anyway - messages will appear as chat happens
     }
     
     // Continue with monitoring setup
@@ -1316,6 +1507,25 @@ function startChatMonitoring(game) {
           processedMessages.add(msg.hash);
           console.log('[SafePlayAI] 📨📨📨 NEW MESSAGE DETECTED VIA BACKUP CHECK 📨📨📨:', msg.fullText.substring(0, 50));
           processNewMessage(msg, game);
+        } else if (toxicMessages.has(msg.hash)) {
+          // Message already processed but might need flag restoration
+          const messageHash = hashString(msg.fullText);
+          const hasFlag = msg.element && (
+            msg.element.getAttribute('data-safeplayai-toxic') === messageHash ||
+            msg.element.classList?.contains('safeplayai-toxic-flagged') ||
+            msg.element.querySelector('.safeplayai-toxic-badge')
+          );
+          if (!hasFlag) {
+            console.log('[SafePlayAI] 🔄 Restoring flag in backup check:', msg.fullText.substring(0, 50));
+            const toxicInfo = toxicMessages.get(messageHash);
+            highlightToxicMessage(msg.element, msg.fullText, {
+              isConcatenated: toxicInfo.isConcatenated,
+              startIndex: toxicInfo.startIndex,
+              endIndex: toxicInfo.endIndex,
+              username: toxicInfo.username,
+              messageText: toxicInfo.messageText
+            });
+          }
         }
       });
     }
@@ -1350,14 +1560,39 @@ function startChatMonitoring(game) {
         newCount++;
         console.log('[SafePlayAI] 📨📨📨 NEW MESSAGE DETECTED VIA PERIODIC CHECK 📨📨📨:', msg.fullText.substring(0, 50));
         processNewMessage(msg, game);
+      } else if (toxicMessages.has(msg.hash)) {
+        // Message already processed but might need flag restoration
+        const messageHash = hashString(msg.fullText);
+        const hasFlag = msg.element && (
+          msg.element.getAttribute('data-safeplayai-toxic') === messageHash ||
+          msg.element.classList?.contains('safeplayai-toxic-flagged') ||
+          msg.element.querySelector('.safeplayai-toxic-badge')
+        );
+        if (!hasFlag) {
+          console.log('[SafePlayAI] 🔄 Restoring flag in periodic check:', msg.fullText.substring(0, 50));
+          const toxicInfo = toxicMessages.get(messageHash);
+          highlightToxicMessage(msg.element, msg.fullText, {
+            isConcatenated: toxicInfo.isConcatenated,
+            startIndex: toxicInfo.startIndex,
+            endIndex: toxicInfo.endIndex,
+            username: toxicInfo.username,
+            messageText: toxicInfo.messageText
+          });
+        }
       }
     });
     if (newCount > 0) {
       console.log(`[SafePlayAI] 🔄 Periodic check found ${newCount} new message(s)`);
     }
+    
+    // Re-apply flags to toxic messages that may have been re-rendered (backup method)
+    restoreToxicFlags(chatContainer, game);
   }, 1000); // Check every 1 second for faster detection
   
     chatObserver._backupInterval = backupInterval;
+    
+    // Set up flag restoration observer to watch for when flags are removed
+    setupFlagRestoration(chatContainer, game);
     
     console.log('[SafePlayAI] ✅ Real-time chat monitoring active');
     console.log(`[SafePlayAI] 📍 Observing container:`, chatContainer);
@@ -1371,6 +1606,139 @@ function startChatMonitoring(game) {
   findAndStart();
 }
 
+// ============================================================================
+// PERSISTENT FLAG RESTORATION
+// ============================================================================
+
+// Restore flags to toxic messages that have been re-rendered
+function restoreToxicFlags(container, game) {
+  if (!container || toxicMessages.size === 0) return;
+  
+  try {
+    const allMessages = extractChatMessages(container, game);
+    let restoredCount = 0;
+    
+    allMessages.forEach(msg => {
+      if (!msg.element || !msg.fullText) return;
+      
+      const messageHash = hashString(msg.fullText);
+      
+      // Check if this message is known to be toxic
+      if (toxicMessages.has(messageHash)) {
+        // Check if the element doesn't have our flag
+        const hasDataAttr = msg.element.getAttribute('data-safeplayai-toxic') === messageHash;
+        const hasClass = msg.element.classList?.contains('safeplayai-toxic-flagged');
+        const hasBadge = msg.element.querySelector('.safeplayai-toxic-badge');
+        const hasFlag = hasDataAttr || hasClass || hasBadge;
+        
+        if (!hasFlag) {
+          console.log('[SafePlayAI] 🔄 Restoring flag for re-rendered toxic message:', msg.fullText.substring(0, 50));
+          const toxicInfo = toxicMessages.get(messageHash);
+          highlightToxicMessage(msg.element, msg.fullText, {
+            isConcatenated: toxicInfo.isConcatenated,
+            startIndex: toxicInfo.startIndex,
+            endIndex: toxicInfo.endIndex,
+            username: toxicInfo.username,
+            messageText: toxicInfo.messageText
+          });
+          restoredCount++;
+        } else if (!hasBadge && (hasDataAttr || hasClass)) {
+          // Element has flag but badge is missing - restore badge only
+          const existingBadge = msg.element.querySelector('.safeplayai-toxic-badge');
+          if (!existingBadge) {
+            const flagBadge = document.createElement('span');
+            flagBadge.className = 'safeplayai-toxic-badge';
+            flagBadge.setAttribute('data-safeplayai-badge', messageHash);
+            flagBadge.textContent = '⚠️ TOXIC';
+            flagBadge.style.cssText = `
+              position: absolute !important;
+              top: -10px !important;
+              right: -10px !important;
+              background: #f44336 !important;
+              color: white !important;
+              font-size: 10px !important;
+              font-weight: bold !important;
+              padding: 3px 8px !important;
+              border-radius: 12px !important;
+              z-index: 10000 !important;
+              box-shadow: 0 2px 6px rgba(244, 67, 54, 0.5) !important;
+              pointer-events: none !important;
+              white-space: nowrap !important;
+              border: 1px solid #d32f2f !important;
+            `;
+            msg.element.appendChild(flagBadge);
+            restoredCount++;
+          }
+        }
+      }
+    });
+    
+    if (restoredCount > 0) {
+      console.log(`[SafePlayAI] ✅ Restored ${restoredCount} toxic message flag(s)`);
+    }
+  } catch (error) {
+    console.error('[SafePlayAI] ❌ Error restoring toxic flags:', error);
+  }
+}
+
+// Set up MutationObserver to watch for when flags are removed
+function setupFlagRestoration(container, game) {
+  if (flagRestoreObserver) {
+    flagRestoreObserver.disconnect();
+  }
+  
+  flagRestoreObserver = new MutationObserver((mutations) => {
+    let needsRestore = false;
+    
+    mutations.forEach((mutation) => {
+      // Check if any removed nodes were our flags
+      if (mutation.removedNodes.length > 0) {
+        mutation.removedNodes.forEach(node => {
+          if (node.nodeType === Node.ELEMENT_NODE) {
+            if (node.classList?.contains('safeplayai-toxic-flagged') ||
+                node.classList?.contains('safeplayai-toxic-badge') ||
+                node.getAttribute('data-safeplayai-toxic')) {
+              needsRestore = true;
+            }
+          }
+        });
+      }
+      
+      // Check if attributes were removed (like our data attribute)
+      if (mutation.type === 'attributes' && 
+          mutation.attributeName === 'data-safeplayai-toxic') {
+        needsRestore = true;
+      }
+      
+      // Check if classes were removed
+      if (mutation.type === 'attributes' && 
+          mutation.attributeName === 'class' &&
+          mutation.target.classList &&
+          !mutation.target.classList.contains('safeplayai-toxic-flagged') &&
+          mutation.target.getAttribute('data-safeplayai-toxic')) {
+        needsRestore = true;
+      }
+    });
+    
+    if (needsRestore && container) {
+      // Debounce: restore flags after a short delay
+      setTimeout(() => {
+        restoreToxicFlags(container, game);
+      }, 100);
+    }
+  });
+  
+  if (container) {
+    flagRestoreObserver.observe(container, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['class', 'data-safeplayai-toxic']
+    });
+    console.log('[SafePlayAI] ✅ Flag restoration observer active');
+  }
+}
+
 function stopChatMonitoring() {
   if (chatObserver) {
     chatObserver.disconnect();
@@ -1380,6 +1748,12 @@ function stopChatMonitoring() {
     chatObserver = null;
     chatContainer = null;
     console.log('[SafePlayAI] Chat monitoring stopped');
+  }
+  
+  if (flagRestoreObserver) {
+    flagRestoreObserver.disconnect();
+    flagRestoreObserver = null;
+    console.log('[SafePlayAI] Flag restoration observer stopped');
   }
 }
 
@@ -1413,6 +1787,7 @@ async function resetStats() {
   incidentsToday = 0;
   pagesScanned = 0;
   processedMessages.clear();
+  toxicMessages.clear();
   await saveStats();
   updatePopupStats();
   console.log('[SafePlayAI] Stats reset to 0');
@@ -1535,3 +1910,4 @@ console.log('  - restartMonitoring() - Restart chat monitoring');
 
 // Initialize
 initialize();
+

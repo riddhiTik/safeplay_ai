@@ -1,0 +1,200 @@
+[1mdiff --git a/playsafeai_extension/content.js b/playsafeai_extension/content.js[m
+[1mindex 5ab251c..aa9b664 100644[m
+[1m--- a/playsafeai_extension/content.js[m
+[1m+++ b/playsafeai_extension/content.js[m
+[36m@@ -1,1537 +1,490 @@[m
+[31m-// SafePlayAI Extension - Universal Real-time Chat Monitor for Online Games[m
+[31m-console.log('[SafePlayAI] Universal chat monitor loaded');[m
+[32m+[m[32m<<<<<<< HEAD[m
+[32m+[m[32m// SafePlayAI Extension - SIMPLE WORKING VERSION[m
+[32m+[m[32mconsole.log('[SafePlayAI] Simple working version loaded');[m
+ [m
+ let incidentsToday = 0;[m
+ let pagesScanned = 0;[m
+ let isGamePage = false;[m
+[31m-let chatObserver = null;[m
+[31m-let processedMessages = new Set();[m
+[31m-let currentGame = null;[m
+[31m-let chatContainer = null;[m
+ [m
+[31m-// ============================================================================[m
+[31m-// GAME DETECTION SYSTEM[m
+[31m-// ============================================================================[m
+[31m-[m
+[31m-const GAME_PATTERNS = {[m
+[31m-  skribbl: {[m
+[31m-    name: 'skribbl.io',[m
+[31m-    urlPatterns: ['skribbl.io'],[m
+[31m-    chatContainerSelectors: [[m
+[31m-      'div.chat-content',[m
+[31m-      '[class*="chat-content"]',[m
+[31m-      '[class*="chatContent"]'[m
+[31m-    ],[m
+[31m-    messageStructure: {[m
+[31m-      type: 'structured', // structured, text-based, list-based[m
+[31m-      containerTag: 'p',[m
+[31m-      usernameSelector: 'b',[m
+[31m-      messageSelector: 'span',[m
+[31m-      separator: ':'[m
+[31m-    },[m
+[31m-    systemMessagePatterns: [[m
+[31m-      'drawing now', 'joined the room', 'left the room',[m
+[31m-      'the word was', 'guessed the word', 'liked the drawing', 'disliked the drawing'[m
+[31m-    ][m
+[31m-  },[m
+[31m-  gartic: {[m
+[31m-    name: 'Gartic.io',[m
+[31m-    urlPatterns: ['gartic.io'],[m
+[31m-    chatContainerSelectors: [[m
+[31m-      // Gartic.io CHAT section - messages are in div.scrollElements with individual div.msg elements[m
+[31m-      'div#answer div.scrollElements', // Primary: container with all messages[m
+[31m-      'div#answer div[class*="scrollElements"]', // Fallback[m
+[31m-      'div#answer div[class*="scroll"]', // CHAT scroll container[m
+[31m-      'div#answer', // Fallback to answer container[m
+[31m-      'div.scrollElements', // Direct scrollElements element[m
+[31m-      'div[class*="scrollElements"]', // Any scrollElements container[m
+[31m-      '[class*="chat" i]', // Case-insensitive chat[m
+[31m-      '[id*="chat" i]', // Case-insensitive chat ID[m
+[31m-      'div[role="log"]'[m
+[31m-    ],[m
+[31m-    messageStructure: {[m
+[31m-      type: 'structured', // Messages are in individual div.msg elements[m
+[31m-      containerTag: 'div',[m
+[31m-      messageClass: 'msg', // Each message has class="msg"[m
+[31m-      usernameSelector: 'strong', // Username is in <strong> tag[m
+[31m-      messageSelector: null, // Message text is after the <strong> tag (text node)[m
+[31m-      separator: null // No separator, structured format[m
+[31m-    },[m
+[31m-    systemMessagePatterns: [[m
+[31m-      'turn of', 'the answer was', 'interval', 'hit!', 'joined', 'left',[m
+[31m-      'started drawing', 'guessed', 'is drawing', 'has joined', 'has left',[m
+[31m-      'round', 'points', 'started', 'finished', 'time', 'winner'[m
+[31m-    ][m
+[31m-  },[m
+[31m-  roblox: {[m
+[31m-    name: 'Roblox',[m
+[31m-    urlPatterns: ['roblox.com'],[m
+[31m-    chatContainerSelectors: [[m
+[31m-      '[class*="chat"]',[m
+[31m-      '[id*="chat"]',[m
+[31m-      '[data-testid*="chat"]',[m
+[31m-      'div[role="log"]'[m
+[31m-    ],[m
+[31m-    messageStructure: {[m
+[31m-      type: 'text-based',[m
+[31m-      containerTag: 'div',[m
+[31m-      separator: ':'[m
+[31m-    },[m
+[31m-    systemMessagePatterns: [[m
+[31m-      'joined', 'left', 'kicked', 'banned'[m
+[31m-    ][m
+[31m-  },[m
+[31m-  discord: {[m
+[31m-    name: 'Discord',[m
+[31m-    urlPatterns: ['discord.com'],[m
+[31m-    chatContainerSelectors: [[m
+[31m-      '[class*="messageGroup"]',[m
+[31m-      '[class*="messages"]',[m
+[31m-      '[id*="messages"]'[m
+[31m-    ],[m
+[31m-    messageStructure: {[m
+[31m-      type: 'structured',[m
+[31m-      containerTag: 'div',[m
+[31m-      usernameSelector: '[class*="username"]',[m
+[31m-      messageSelector: '[class*="messageContent"]'[m
+[31m-    },[m
+[31m-    systemMessagePatterns: [[m
+[31m-      'pinned', 'joined', 'left', 'started'[m
+[31m-    ][m
+[31m-  },[m
+[31m-  amongus: {[m
+[31m-    name: 'Among Us',[m
+[31m-    urlPatterns: ['among.us', 'amongusgame.com'],[m
+[31m-    chatContainerSelectors: [[m
+[31m-      '[class*="chat"]',[m
+[31m-      '[id*="chat"]',[m
+[31m-      '[class*="message"]'[m
+[31m-    ],[m
+[31m-    messageStructure: {[m
+[31m-      type: 'text-based',[m
+[31m-      containerTag: 'div',[m
+[31m-      separator: ':'[m
+[31m-    },[m
+[31m-    systemMessagePatterns: [[m
+[31m-      'joined', 'left', 'voted', 'ejected'[m
+[31m-    ][m
+[31m-  },[m
+[31m-  generic: {[m
+[31m-    name: 'Generic Game',[m
+[31m-    urlPatterns: [],[m
+[31m-    chatContainerSelectors: [[m
+[31m-      '[class*="chat"]',[m
+[31m-      '[id*="chat"]',[m
+[31m-      '[class*="message"]',[m
+[31m-      '[id*="message"]',[m
+[31m-      'div[role="log"]',[m
+[31m-      '[aria-label*="chat" i]',[m
+[31m-      '[aria-label*="message" i]'[m
+[31m-    ],[m
+[31m-    messageStructure: {[m
+[31m-      type: 'text-based',[m
+[31m-      containerTag: '*',[m
+[31m-      separator: ':'[m
+[31m-    },[m
+[31m-    systemMessagePatterns: [][m
+[32m+[m[32m// Load stats from storage[m
+[32m+[m[32masync function loadStats() {[m
+[32m+[m[32m  try {[m
+[32m+[m[32m    const result = await chrome.storage.local.get(['incidentsToday', 'pagesScanned']);[m
+[32m+[m[32m    incidentsToday = result.incidentsToday || 0;[m
+[32m+[m[32m    pagesScanned = result.pagesScanned || 0;[m
+[32m+[m[32m    console.log('[SafePlayAI] Loaded stats:', { incidentsToday, pagesScanned });[m
+[32m+[m[32m  } catch (err) {[m
+[32m+[m[32m    console.log('[SafePlayAI] Failed to load stats:', err);[m
+   }[m
+[31m-};[m
+[32m+[m[32m}[m
+ [m
+[31m-// Detect current game[m
+[31m-function detectGame() {[m
+[31m-  const url = window.location.href.toLowerCase();[m
+[31m-  const hostname = window.location.hostname.toLowerCase();[m
+[31m-  [m
+[31m-  for (const [key, game] of Object.entries(GAME_PATTERNS)) {[m
+[31m-    if (key === 'generic') continue; // Skip generic, use as fallback[m
+[31m-    [m
+[31m-    for (const pattern of game.urlPatterns) {[m
+[31m-      if (url.includes(pattern) || hostname.includes(pattern)) {[m
+[31m-        console.log(`[SafePlayAI] 🎮 Detected game: ${game.name}`);[m
+[31m-        return { key, ...game };[m
+[31m-      }[m
+[31m-    }[m
+[31m-  }[m
+[31m-  [m
+[31m-  // Try to detect by page structure[m
+[31m-  const detected = detectGameByStructure();[m
+[31m-  if (detected) {[m
+[31m-    console.log(`[SafePlayAI] 🎮 Detected game by structure: ${detected.name}`);[m
+[31m-    return detected;[m
+[32m+[m[32m// Save stats to storage[m
+[32m+[m[32masync function saveStats() {[m
+[32m+[m[32m  try {[m
+[32m+[m[32m    await chrome.storage.local.set({[m
+[32m+[m[32m      incidentsToday: incidentsToday,[m
+[32m+[m[32m      pagesScanned: pagesScanned[m
+[32m+[m[32m    });[m
+[32m+[m[32m    console.log('[SafePlayAI] Saved stats:', { incidentsToday, pagesScanned });[m
+[32m+[m[32m  } catch (err) {[m
+[32m+[m[32m    console.log('[SafePlayAI] Failed to save stats:', err);[m
+   }[m
+[31m-  [m
+[31m-  // Fallback to generic[m
+[31m-  console.log('[SafePlayAI] 🎮 Using generic game detection');[m
+[31m-  return { key: 'generic', ...GAME_PATTERNS.generic };[m
+ }[m
+ [m
+[31m-// Detect game by DOM structure[m
+[31m-function detectGameByStructure() {[m
+[31m-  // Check for skribbl.io structure[m
+[31m-  if (document.querySelector('div.chat-content p b span')) {[m
+[31m-    re
