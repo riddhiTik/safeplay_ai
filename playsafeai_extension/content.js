@@ -12,6 +12,123 @@ let currentGame = null;
 let chatContainer = null;
 
 // ============================================================================
+// SUPABASE CLIENT
+// ============================================================================
+
+const SUPABASE_URL = 'https://rfckejeoneliaxzsoffp.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJmY2tlamVvbmVsaWF4enNvZmZwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjgwNDE0MjYsImV4cCI6MjA4MzYxNzQyNn0.sl1NqFg_YUgGVPwYcF6qif5yURWpYEquFo1oLKcowp0';
+
+class SupabaseClient {
+  constructor() {
+    this.url = SUPABASE_URL;
+    this.key = SUPABASE_ANON_KEY;
+    this.table = 'toxic_messages';
+  }
+
+  async insertToxicMessage(data) {
+    try {
+      const payload = {
+        game_name: data.gameName || 'Unknown',
+        username: data.username || null,
+        message_text: data.messageText || '',
+        full_message: data.fullMessage || '',
+        detected_word: data.detectedWord || null,
+        detected_category: data.detectedCategory || null,
+        url: data.url || null,
+        timestamp: new Date().toISOString()
+      };
+
+      console.log('[SafePlayAI] 📤 Attempting to store in Supabase:', {
+        url: `${this.url}/rest/v1/${this.table}`,
+        payload: payload
+      });
+
+      const response = await fetch(`${this.url}/rest/v1/${this.table}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': this.key,
+          'Authorization': `Bearer ${this.key}`,
+          'Prefer': 'return=minimal'
+        },
+        body: JSON.stringify(payload)
+      });
+
+      console.log('[SafePlayAI] 📥 Supabase response status:', response.status, response.statusText);
+      console.log('[SafePlayAI] 📥 Response headers:', Object.fromEntries(response.headers.entries()));
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('[SafePlayAI] ❌ Supabase error response:', errorText);
+        console.error('[SafePlayAI] ❌ Full error details:', {
+          status: response.status,
+          statusText: response.statusText,
+          headers: Object.fromEntries(response.headers.entries()),
+          body: errorText
+        });
+        throw new Error(`Supabase insert failed: ${response.status} - ${errorText}`);
+      }
+
+      const responseText = await response.text();
+      console.log('[SafePlayAI] 📥 Response body:', responseText || '(empty)');
+      console.log('[SafePlayAI] ✅ Toxic message stored in Supabase successfully');
+      return true;
+    } catch (error) {
+      console.error('[SafePlayAI] ❌ Error storing in Supabase:', error);
+      console.error('[SafePlayAI] Error details:', {
+        message: error.message,
+        stack: error.stack,
+        url: this.url,
+        table: this.table
+      });
+      return false;
+    }
+  }
+
+  async getToxicCountsByGame() {
+    try {
+      // Direct query with aggregation
+      const response = await fetch(
+        `${this.url}/rest/v1/${this.table}?select=game_name&order=created_at.desc`,
+        {
+          method: 'GET',
+          headers: {
+            'apikey': this.key,
+            'Authorization': `Bearer ${this.key}`,
+            'Range': '0-9999'
+          }
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`Supabase query failed: ${response.status}`);
+      }
+
+      const data = await response.json();
+      
+      // Aggregate by game name
+      const counts = {};
+      if (Array.isArray(data)) {
+        data.forEach(record => {
+          const gameName = record.game_name || 'Unknown';
+          counts[gameName] = (counts[gameName] || 0) + 1;
+        });
+      }
+
+      return Object.entries(counts).map(([gameName, count]) => ({
+        game_name: gameName,
+        total_toxic_messages: count
+      }));
+    } catch (error) {
+      console.error('[SafePlayAI] ❌ Error fetching counts from Supabase:', error);
+      return [];
+    }
+  }
+}
+
+const supabaseClient = new SupabaseClient();
+
+// ============================================================================
 // GAME DETECTION SYSTEM
 // ============================================================================
 
@@ -1220,21 +1337,54 @@ function processNewMessage(message, game) {
   try {
     const { element, messageText, fullText, username, isConcatenated, startIndex, endIndex } = message;
     
-    if (!element || !messageText) return;
+    if (!element || !messageText) {
+      console.log('[SafePlayAI] ⏭️ Skipping processNewMessage - missing element or messageText');
+      return;
+    }
     
-    const messageHash = hashString(fullText);
+    // Normalize text for hashing (remove toxic badge if already present)
+    const normalizedText = fullText.replace(/⚠️\s*TOXIC/gi, '').trim();
+    const messageHash = hashString(normalizedText);
+    
+    console.log('[SafePlayAI] 🔍 processNewMessage called:', {
+      username,
+      messageText: messageText.substring(0, 30),
+      fullText: fullText.substring(0, 50),
+      hash: messageHash,
+      alreadyProcessed: processedMessages.has(messageHash)
+    });
+    
+    // Check if already processed (before checking for toxic content to avoid duplicate work)
+    if (processedMessages.has(messageHash)) {
+      console.log('[SafePlayAI] ⏭️ Skipping - already processed:', messageHash);
+      return; // Already processed, skip
+    }
     
     // Check for toxic content
     const toxicResults = detectToxicContent(messageText);
     
+    console.log('[SafePlayAI] 🔍 Toxic detection result:', {
+      messageText: messageText.substring(0, 30),
+      toxicCount: toxicResults.length,
+      detectedWords: toxicResults.map(r => r.word)
+    });
+    
     if (toxicResults.length > 0) {
       console.log('[SafePlayAI] 🚨🚨🚨 TOXIC CONTENT DETECTED! 🚨🚨🚨');
       console.log('[SafePlayAI] Message:', fullText);
+      console.log('[SafePlayAI] Normalized:', normalizedText);
+      console.log('[SafePlayAI] Hash:', messageHash);
       console.log('[SafePlayAI] Detected:', toxicResults.map(r => r.word).join(', '));
+      
+      // Mark as processed IMMEDIATELY to prevent duplicate processing
+      processedMessages.add(messageHash);
+      incidentsToday++;
+      
+      console.log('[SafePlayAI] ✅ Marked as processed, incidentsToday:', incidentsToday);
       
       // Store toxic message info for persistent flagging
       toxicMessages.set(messageHash, {
-        fullText: fullText,
+        fullText: normalizedText,
         messageText: messageText,
         username: username,
         isConcatenated: isConcatenated,
@@ -1251,14 +1401,19 @@ function processNewMessage(message, game) {
         messageText: messageText
       });
       
-      // Report incident
+      // Report incident - use normalized text to avoid duplicates
+      console.log('[SafePlayAI] 📞 Calling reportIncident for', toxicResults.length, 'toxic result(s)');
       toxicResults.forEach(result => {
         result.element = element;
-        result.originalText = fullText;
+        result.originalText = normalizedText; // Use normalized text
         result.messageText = messageText;
         result.username = username;
         reportIncident(result);
       });
+    } else {
+      // Mark non-toxic messages as processed to prevent re-processing
+      processedMessages.add(messageHash);
+      console.log('[SafePlayAI] ✅ No toxic content detected in:', messageText.substring(0, 30));
     }
   } catch (error) {
     console.error('[SafePlayAI] ❌ Error processing message:', error);
@@ -1267,15 +1422,51 @@ function processNewMessage(message, game) {
 
 async function reportIncident(toxicResult) {
   try {
-    if (!toxicResult || !toxicResult.originalText) return;
+    console.log('[SafePlayAI] 📋 reportIncident called with:', {
+      hasResult: !!toxicResult,
+      hasOriginalText: !!(toxicResult?.originalText),
+      word: toxicResult?.word
+    });
     
-    const messageHash = hashString(toxicResult.originalText);
-    if (processedMessages.has(messageHash)) return;
+    if (!toxicResult || !toxicResult.originalText) {
+      console.log('[SafePlayAI] ⏭️ Skipping reportIncident - missing data');
+      return;
+    }
     
-    processedMessages.add(messageHash);
-    incidentsToday++;
+    // Note: Message is already marked as processed in processNewMessage
+    // This function just handles the Supabase storage
     
     console.log('[SafePlayAI] 🚨 TOXIC CONTENT DETECTED:', toxicResult.word);
+    console.log('[SafePlayAI] 📝 Full message:', toxicResult.originalText);
+    
+    // Store in Supabase
+    const gameName = currentGame?.name || 'Unknown';
+    const username = toxicResult.username || null;
+    const messageText = toxicResult.messageText || toxicResult.originalText || '';
+    const fullMessage = toxicResult.originalText || '';
+    
+    console.log('[SafePlayAI] 💾 Preparing to store in Supabase:', {
+      gameName,
+      username,
+      messageText: messageText.substring(0, 50),
+      detectedWord: toxicResult.word
+    });
+    
+    const insertResult = await supabaseClient.insertToxicMessage({
+      gameName: gameName,
+      username: username,
+      messageText: messageText,
+      fullMessage: fullMessage,
+      detectedWord: toxicResult.word || null,
+      detectedCategory: toxicResult.category || null,
+      url: window.location.href
+    });
+    
+    if (insertResult) {
+      console.log('[SafePlayAI] ✅ Successfully stored in Supabase');
+    } else {
+      console.error('[SafePlayAI] ❌ Failed to store in Supabase (returned false)');
+    }
     
     await saveStats();
     updatePopupStats();
@@ -1284,7 +1475,9 @@ async function reportIncident(toxicResult) {
       type: 'TOXICITY_ALERT',
       text: `Toxic content detected: "${toxicResult.word}"`,
       message: toxicResult.originalText,
-      url: window.location.href
+      url: window.location.href,
+      gameName: gameName,
+      username: username
     }).catch(e => console.error('[SafePlayAI] Error sending notification:', e));
   } catch (error) {
     console.error('[SafePlayAI] ❌ Error in reportIncident:', error);
@@ -1461,18 +1654,19 @@ function startChatMonitoring(game) {
             }
             
             if (messageText && fullText) {
+              // Normalize text for hashing (same as in processNewMessage)
+              const normalizedText = fullText.replace(/⚠️\s*TOXIC/gi, '').trim();
               const msg = {
                 username: username,
                 messageText: messageText,
                 fullText: fullText,
                 element: node,
-                hash: hashString(fullText)
+                hash: hashString(normalizedText)
               };
               
               // Check if it's a system message
               if (!isSystemMessage(fullText, game)) {
                 if (!processedMessages.has(msg.hash)) {
-                  processedMessages.add(msg.hash);
                   hasNewMessages = true;
                   console.log('[SafePlayAI] 📨📨📨 NEW MESSAGE DETECTED VIA MUTATION 📨📨📨:', msg.fullText.substring(0, 50));
                   processNewMessage(msg, game);
@@ -1486,10 +1680,14 @@ function startChatMonitoring(game) {
             const newMessages = extractChatMessages(node, game);
             if (newMessages.length > 0) {
               newMessages.forEach(msg => {
-                if (!processedMessages.has(msg.hash)) {
-                  processedMessages.add(msg.hash);
+                // Normalize hash to match processNewMessage
+                const normalizedText = msg.fullText.replace(/⚠️\s*TOXIC/gi, '').trim();
+                const normalizedHash = hashString(normalizedText);
+                if (!processedMessages.has(normalizedHash)) {
                   hasNewMessages = true;
                   console.log('[SafePlayAI] 📨📨📨 NEW MESSAGE DETECTED VIA MUTATION 📨📨📨:', msg.fullText.substring(0, 50));
+                  // Update hash to normalized version
+                  msg.hash = normalizedHash;
                   processNewMessage(msg, game);
                 }
               });
@@ -1503,11 +1701,15 @@ function startChatMonitoring(game) {
     if (!hasNewMessages) {
       const allMessages = extractChatMessages(chatContainer, game);
       allMessages.forEach(msg => {
-        if (!processedMessages.has(msg.hash)) {
-          processedMessages.add(msg.hash);
+        // Normalize hash to match processNewMessage
+        const normalizedText = msg.fullText.replace(/⚠️\s*TOXIC/gi, '').trim();
+        const normalizedHash = hashString(normalizedText);
+        if (!processedMessages.has(normalizedHash)) {
           console.log('[SafePlayAI] 📨📨📨 NEW MESSAGE DETECTED VIA BACKUP CHECK 📨📨📨:', msg.fullText.substring(0, 50));
+          // Update hash to normalized version
+          msg.hash = normalizedHash;
           processNewMessage(msg, game);
-        } else if (toxicMessages.has(msg.hash)) {
+        } else if (toxicMessages.has(normalizedHash)) {
           // Message already processed but might need flag restoration
           const messageHash = hashString(msg.fullText);
           const hasFlag = msg.element && (
@@ -1902,11 +2104,38 @@ window.restartMonitoring = function() {
   startChatMonitoring(currentGame);
 };
 
+window.testSupabase = async function() {
+  console.log('[SafePlayAI Test] Testing Supabase connection...');
+  const testData = {
+    gameName: 'Test Game',
+    username: 'TestUser',
+    messageText: 'This is a test message',
+    fullMessage: 'TestUser: This is a test message',
+    detectedWord: 'test',
+    detectedCategory: 'test',
+    url: window.location.href
+  };
+  
+  try {
+    const result = await supabaseClient.insertToxicMessage(testData);
+    if (result) {
+      console.log('[SafePlayAI Test] ✅ Supabase test successful!');
+    } else {
+      console.log('[SafePlayAI Test] ❌ Supabase test failed - check console for errors');
+    }
+    return result;
+  } catch (error) {
+    console.error('[SafePlayAI Test] ❌ Supabase test error:', error);
+    return false;
+  }
+};
+
 console.log('[SafePlayAI] Test functions available:');
 console.log('  - testDetection("text") - Test detection');
 console.log('  - simulateIncident("text") - Simulate incident');
 console.log('  - resetStats() - Reset stats to 0'); 
 console.log('  - restartMonitoring() - Restart chat monitoring');
+console.log('  - testSupabase() - Test Supabase connection');
 
 // Initialize
 initialize();

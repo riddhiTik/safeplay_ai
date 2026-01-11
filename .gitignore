@@ -115,3 +115,4 @@ check_*.py
 test_*.sql
 
 content-bundle.js
+*.md

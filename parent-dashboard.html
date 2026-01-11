@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SafePlayAI - Parent Dashboard</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        .header {
+            background: white;
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            margin-bottom: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            color: #667eea;
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            color: #666;
+            font-size: 1.1em;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .stat-card {
+            background: white;
+            padding: 25px;
+            border-radius: 15px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            text-align: center;
+        }
+
+        .stat-card h3 {
+            color: #667eea;
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+
+        .stat-card p {
+            color: #666;
+            font-size: 1em;
+        }
+
+        .controls {
+            background: white;
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+            margin-bottom: 30px;
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        .controls label {
+            font-weight: 600;
+            color: #333;
+        }
+
+        .controls select,
+        .controls input {
+            padding: 10px 15px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 14px;
+        }
+
+        .controls select:focus,
+        .controls input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .controls button {
+            padding: 10px 25px;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: background 0.3s;
+        }
+
+        .controls button:hover {
+            background: #5568d3;
+        }
+
+        .messages-container {
+            background: white;
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+        }
+
+        .messages-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 25px;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #e0e0e0;
+        }
+
+        .messages-header h2 {
+            color: #333;
+            font-size: 1.8em;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #666;
+            font-size: 1.2em;
+        }
+
+        .error {
+            background: #fee;
+            color: #c33;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        .message-list {
+            display: grid;
+            gap: 15px;
+        }
+
+        .message-card {
+            background: #f8f9fa;
+            border-left: 4px solid #ff6b6b;
+            padding: 20px;
+            border-radius: 8px;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .message-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+        }
+
+        .message-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: start;
+            margin-bottom: 15px;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .message-info {
+            flex: 1;
+        }
+
+        .message-game {
+            display: inline-block;
+            background: #667eea;
+            color: white;
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 0.85em;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+
+        .message-username {
+            font-weight: 600;
+            color: #333;
+            font-size: 1.1em;
+            margin-bottom: 5px;
+        }
+
+        .message-text {
+            color: #555;
+            font-size: 1em;
+            line-height: 1.6;
+            margin: 10px 0;
+            padding: 12px;
+            background: white;
+            border-radius: 6px;
+            border: 1px solid #e0e0e0;
+        }
+
+        .message-meta {
+            display: flex;
+            gap: 15px;
+            flex-wrap: wrap;
+            font-size: 0.85em;
+            color: #888;
+            margin-top: 10px;
+        }
+
+        .message-meta span {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .detected-word {
+            display: inline-block;
+            background: #ff6b6b;
+            color: white;
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-weight: 600;
+            font-size: 0.9em;
+        }
+
+        .no-messages {
+            text-align: center;
+            padding: 60px 20px;
+            color: #999;
+        }
+
+        .no-messages svg {
+            width: 80px;
+            height: 80px;
+            margin-bottom: 20px;
+            opacity: 0.5;
+        }
+
+        .refresh-btn {
+            background: #4CAF50;
+        }
+
+        .refresh-btn:hover {
+            background: #45a049;
+        }
+
+        @media (max-width: 768px) {
+            .header h1 {
+                font-size: 2em;
+            }
+
+            .stats-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .controls {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .controls > * {
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🛡️ SafePlayAI Parent Dashboard</h1>
+            <p>Monitor and review flagged toxic messages</p>
+        </div>
+
+        <div class="stats-grid" id="stats-grid">
+            <div class="stat-card">
+                <h3 id="total-messages">0</h3>
+                <p>Total Toxic Messages</p>
+            </div>
+            <div class="stat-card">
+                <h3 id="today-messages">0</h3>
+                <p>Messages Today</p>
+            </div>
+            <div class="stat-card">
+                <h3 id="unique-games">0</h3>
+                <p>Games Monitored</p>
+            </div>
+            <div class="stat-card">
+                <h3 id="unique-users">0</h3>
+                <p>Users Flagged</p>
+            </div>
+        </div>
+
+        <div class="controls">
+            <label for="game-filter">Filter by Game:</label>
+            <select id="game-filter">
+                <option value="">All Games</option>
+            </select>
+
+            <label for="date-filter">Date Range:</label>
+            <input type="date" id="date-from" />
+            <span>to</span>
+            <input type="date" id="date-to" />
+
+            <label for="limit">Show:</label>
+            <select id="limit">
+                <option value="50">50 messages</option>
+                <option value="100" selected>100 messages</option>
+                <option value="200">200 messages</option>
+                <option value="500">500 messages</option>
+            </select>
+
+            <button onclick="loadMessages()">🔍 Filter</button>
+            <button class="refresh-btn" onclick="loadMessages(true)">🔄 Refresh</button>
+        </div>
+
+        <div class="messages-container">
+            <div class="messages-header">
+                <h2>Flagged Messages</h2>
+                <div id="messages-count">Loading...</div>
+            </div>
+
+            <div id="error-message"></div>
+            <div id="messages-list" class="loading">Loading messages...</div>
+        </div>
+    </div>
+
+    <script>
+        // Supabase configuration
+        const SUPABASE_URL = 'https://rfckejeoneliaxzsoffp.supabase.co';
+        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJmY2tlamVvbmVsaWF4enNvZmZwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjgwNDE0MjYsImV4cCI6MjA4MzYxNzQyNn0.sl1NqFg_YUgGVPwYcF6qif5yURWpYEquFo1oLKcowp0';
+
+        let allMessages = [];
+        let allGames = [];
+
+        // Load messages from Supabase
+        async function loadMessages(refresh = false) {
+            const messagesList = document.getElementById('messages-list');
+            const errorMsg = document.getElementById('error-message');
+            errorMsg.innerHTML = '';
+
+            messagesList.innerHTML = '<div class="loading">Loading messages...</div>';
+
+            try {
+                const gameFilter = document.getElementById('game-filter').value;
+                const dateFrom = document.getElementById('date-from').value;
+                const dateTo = document.getElementById('date-to').value;
+                const limit = parseInt(document.getElementById('limit').value);
+
+                // Build query
+                let query = `${SUPABASE_URL}/rest/v1/toxic_messages?select=*&order=created_at.desc&limit=${limit}`;
+
+                if (gameFilter) {
+                    query += `&game_name=eq.${encodeURIComponent(gameFilter)}`;
+                }
+
+                if (dateFrom) {
+                    query += `&created_at=gte.${dateFrom}T00:00:00Z`;
+                }
+
+                if (dateTo) {
+                    query += `&created_at=lte.${dateTo}T23:59:59Z`;
+                }
+
+                const response = await fetch(query, {
+                    method: 'GET',
+                    headers: {
+                        'apikey': SUPABASE_ANON_KEY,
+                        'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+                        'Prefer': 'return=representation'
+                    }
+                });
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`Failed to fetch messages: ${response.status} - ${errorText}`);
+                }
+
+                const messages = await response.json();
+                allMessages = messages;
+
+                displayMessages(messages);
+                updateStats(messages);
+                if (refresh || allGames.length === 0) {
+                    await loadGameList();
+                }
+            } catch (error) {
+                console.error('Error loading messages:', error);
+                errorMsg.innerHTML = `<div class="error">Error loading messages: ${error.message}</div>`;
+                messagesList.innerHTML = '<div class="error">Failed to load messages. Please try again.</div>';
+            }
+        }
+
+        // Load list of games for filter
+        async function loadGameList() {
+            try {
+                const response = await fetch(
+                    `${SUPABASE_URL}/rest/v1/toxic_messages?select=game_name&order=game_name.asc`,
+                    {
+                        method: 'GET',
+                        headers: {
+                            'apikey': SUPABASE_ANON_KEY,
+                            'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+                            'Range': '0-9999'
+                        }
+                    }
+                );
+
+                if (response.ok) {
+                    const data = await response.json();
+                    const games = [...new Set(data.map(r => r.game_name).filter(Boolean))].sort();
+                    allGames = games;
+
+                    const gameFilter = document.getElementById('game-filter');
+                    gameFilter.innerHTML = '<option value="">All Games</option>';
+                    games.forEach(game => {
+                        const option = document.createElement('option');
+                        option.value = game;
+                        option.textContent = game;
+                        gameFilter.appendChild(option);
+                    });
+                }
+            } catch (error) {
+                console.error('Error loading games:', error);
+            }
+        }
+
+        // Display messages
+        function displayMessages(messages) {
+            const messagesList = document.getElementById('messages-list');
+            const messagesCount = document.getElementById('messages-count');
+
+            messagesCount.textContent = `${messages.length} message${messages.length !== 1 ? 's' : ''}`;
+
+            if (messages.length === 0) {
+                messagesList.innerHTML = `
+                    <div class="no-messages">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                        </svg>
+                        <h3>No toxic messages found</h3>
+                        <p>Great! No toxic content has been detected with the current filters.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            messagesList.innerHTML = '<div class="message-list"></div>';
+            const listContainer = messagesList.querySelector('.message-list');
+
+            messages.forEach(msg => {
+                const card = document.createElement('div');
+                card.className = 'message-card';
+
+                const date = new Date(msg.created_at || msg.timestamp);
+                const dateStr = date.toLocaleDateString('en-US', {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                });
+
+                card.innerHTML = `
+                    <div class="message-header">
+                        <div class="message-info">
+                            <span class="message-game">${escapeHtml(msg.game_name || 'Unknown')}</span>
+                            <div class="message-username">👤 ${escapeHtml(msg.username || 'Unknown User')}</div>
+                        </div>
+                        <div class="message-meta">
+                            <span>📅 ${dateStr}</span>
+                        </div>
+                    </div>
+                    <div class="message-text">
+                        ${escapeHtml(msg.full_message || msg.message_text || '')}
+                    </div>
+                    <div class="message-meta">
+                        ${msg.detected_word ? `<span>🚨 Detected: <span class="detected-word">${escapeHtml(msg.detected_word)}</span></span>` : ''}
+                        ${msg.detected_category ? `<span>📂 Category: ${escapeHtml(msg.detected_category)}</span>` : ''}
+                        ${msg.url ? `<span>🔗 <a href="${escapeHtml(msg.url)}" target="_blank" style="color: #667eea;">View Source</a></span>` : ''}
+                    </div>
+                `;
+
+                listContainer.appendChild(card);
+            });
+        }
+
+        // Update statistics
+        function updateStats(messages) {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+
+            const todayMessages = messages.filter(msg => {
+                const msgDate = new Date(msg.created_at || msg.timestamp);
+                msgDate.setHours(0, 0, 0, 0);
+                return msgDate.getTime() === today.getTime();
+            });
+
+            const uniqueGames = new Set(messages.map(m => m.game_name).filter(Boolean));
+            const uniqueUsers = new Set(messages.map(m => m.username).filter(Boolean));
+
+            document.getElementById('total-messages').textContent = allMessages.length;
+            document.getElementById('today-messages').textContent = todayMessages.length;
+            document.getElementById('unique-games').textContent = uniqueGames.size;
+            document.getElementById('unique-users').textContent = uniqueUsers.size;
+        }
+
+        // Escape HTML to prevent XSS
+        function escapeHtml(text) {
+            if (!text) return '';
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // Set default date to today
+        function setDefaultDates() {
+            const today = new Date();
+            const todayStr = today.toISOString().split('T')[0];
+            document.getElementById('date-to').value = todayStr;
+
+            // Set date from to 7 days ago
+            const weekAgo = new Date(today);
+            weekAgo.setDate(weekAgo.getDate() - 7);
+            const weekAgoStr = weekAgo.toISOString().split('T')[0];
+            document.getElementById('date-from').value = weekAgoStr;
+        }
+
+        // Initialize
+        window.addEventListener('DOMContentLoaded', () => {
+            setDefaultDates();
+            loadMessages();
+        });
+    </script>
+</body>
+</html>
+
