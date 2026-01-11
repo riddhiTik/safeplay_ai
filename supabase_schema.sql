@@ -3,6 +3,7 @@
 
 CREATE TABLE IF NOT EXISTS toxic_messages (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
   game_name TEXT NOT NULL,
   username TEXT,
   message_text TEXT NOT NULL,
@@ -17,6 +18,7 @@ CREATE TABLE IF NOT EXISTS toxic_messages (
 -- Create index for faster queries by game
 CREATE INDEX IF NOT EXISTS idx_toxic_messages_game_name ON toxic_messages(game_name);
 CREATE INDEX IF NOT EXISTS idx_toxic_messages_timestamp ON toxic_messages(timestamp);
+CREATE INDEX IF NOT EXISTS idx_toxic_messages_user_id ON toxic_messages(user_id);
 
 -- Create index for date-based queries
 CREATE INDEX IF NOT EXISTS idx_toxic_messages_created_at ON toxic_messages(created_at);
@@ -30,10 +32,16 @@ CREATE POLICY "Allow anonymous inserts" ON toxic_messages
   TO anon, authenticated
   WITH CHECK (true);
 
--- Create policy to allow anonymous reads (for extension)
+-- Create policy to allow users to read only their own messages
+CREATE POLICY "Users can read own messages" ON toxic_messages
+  FOR SELECT
+  TO authenticated
+  USING (auth.uid() = user_id);
+
+-- Allow anonymous reads for backward compatibility (will be filtered by user_id in app)
 CREATE POLICY "Allow anonymous reads" ON toxic_messages
   FOR SELECT
-  TO anon, authenticated
+  TO anon
   USING (true);
 
 -- Drop old policies if they exist

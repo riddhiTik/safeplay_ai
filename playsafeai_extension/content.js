@@ -27,7 +27,17 @@ class SupabaseClient {
 
   async insertToxicMessage(data) {
     try {
+      // Get user_id from storage
+      let userId = null;
+      try {
+        const storage = await chrome.storage.sync.get(['user_id']);
+        userId = storage.user_id || null;
+      } catch (error) {
+        console.log('[SafePlayAI] Could not get user_id from storage:', error);
+      }
+      
       const payload = {
+        user_id: userId,
         game_name: data.gameName || 'Unknown',
         username: data.username || null,
         message_text: data.messageText || '',
@@ -218,21 +228,54 @@ const GAME_PATTERNS = {
       'pinned', 'joined', 'left', 'started'
     ]
   },
-  amongus: {
-    name: 'Among Us',
-    urlPatterns: ['among.us', 'amongusgame.com'],
+  krunker: {
+    name: 'Krunker.io',
+    urlPatterns: ['krunker.io', 'krunker.com'],
     chatContainerSelectors: [
-      '[class*="chat"]',
+      'div#chatContainer',
+      'div[class*="chatContainer"]',
+      'div[class*="chat-container"]',
+      'div[class*="chatBox"]',
+      'div[class*="chat-box"]',
+      'div[class*="chat"]',
       '[id*="chat"]',
-      '[class*="message"]'
+      'div[role="log"]'
     ],
     messageStructure: {
-      type: 'text-based',
+      type: 'structured',
       containerTag: 'div',
+      usernameSelector: 'span[class*="name"], span[class*="username"], strong, b',
+      messageSelector: 'span[class*="text"], span[class*="message"], span:not([class*="name"])',
       separator: ':'
     },
     systemMessagePatterns: [
-      'joined', 'left', 'voted', 'ejected'
+      'joined', 'left', 'kicked', 'banned', 'disconnected', 'connected',
+      'round', 'game', 'started', 'ended', 'winner'
+    ]
+  },
+  amongus: {
+    name: 'Among Us',
+    urlPatterns: ['among.us', 'amongusgame.com', 'amongus.io'],
+    chatContainerSelectors: [
+      'div[class*="chat"]',
+      'div[id*="chat"]',
+      'div[class*="message"]',
+      'div[class*="Chat"]',
+      'div[class*="Message"]',
+      '[role="log"]',
+      'div[class*="chatContainer"]',
+      'div[class*="chat-container"]'
+    ],
+    messageStructure: {
+      type: 'structured',
+      containerTag: 'div',
+      usernameSelector: 'span[class*="name"], span[class*="player"], strong, b, [class*="username"]',
+      messageSelector: 'span[class*="text"], span[class*="message"], span:not([class*="name"])',
+      separator: ':'
+    },
+    systemMessagePatterns: [
+      'joined', 'left', 'voted', 'ejected', 'was', 'impostor', 'crewmate',
+      'game', 'started', 'ended', 'won', 'lost', 'meeting', 'emergency'
     ]
   },
   generic: {
@@ -291,12 +334,30 @@ function detectGameByStructure() {
     return { key: 'skribbl', ...GAME_PATTERNS.skribbl };
   }
   
-  // Check for gartic.io structure (similar to skribbl but might use different classes)
+  // Check for gartic.io structure
   const garticChat = document.querySelector('[class*="chat"]') || 
                      document.querySelector('[id*="chat"]') ||
                      document.querySelector('[class*="message"]');
   if (garticChat && window.location.hostname.includes('gartic')) {
     return { key: 'gartic', ...GAME_PATTERNS.gartic };
+  }
+  
+  // Check for Krunker structure
+  if (document.querySelector('div#chatContainer') || 
+      document.querySelector('div[class*="chatContainer"]') ||
+      (document.querySelector('[class*="chat"]') && window.location.hostname.includes('krunker'))) {
+    return { key: 'krunker', ...GAME_PATTERNS.krunker };
+  }
+  
+  // Check for Among Us structure
+  if (window.location.hostname.includes('among') || 
+      window.location.hostname.includes('amongus')) {
+    const amongUsChat = document.querySelector('div[class*="chat"]') ||
+                        document.querySelector('div[id*="chat"]') ||
+                        document.querySelector('div[class*="Chat"]');
+    if (amongUsChat) {
+      return { key: 'amongus', ...GAME_PATTERNS.amongus };
+    }
   }
   
   // Check for Discord structure

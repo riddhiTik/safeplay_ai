@@ -22,17 +22,20 @@
       "run_at": "document_idle"
     }
   ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "libs/tf.min.js",
-        "libs/toxicity.min.js",
-        "libs/tesseract.min.js",
-        "parent-dashboard.html",
-        "parent-dashboard.js"
-      ],
-      "matches": ["<all_urls>"]
-    }
-  ],
+        "web_accessible_resources": [
+          {
+            "resources": [
+              "libs/tf.min.js",
+              "libs/toxicity.min.js",
+              "libs/tesseract.min.js",
+              "parent-dashboard.html",
+              "parent-dashboard.js",
+              "auth.js",
+              "email-confirmed.html",
+              "email-confirmed.js"
+            ],
+            "matches": ["<all_urls>"]
+          }
+        ],
   "host_permissions": ["<all_urls>"]
 } 

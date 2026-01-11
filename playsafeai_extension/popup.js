@@ -1,9 +1,8 @@
 // SafePlayAI Popup JavaScript
 console.log('[SafePlayAI Popup] Script loaded');
 
-// Supabase configuration
-const SUPABASE_URL = 'https://rfckejeoneliaxzsoffp.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJmY2tlamVvbmVsaWF4enNvZmZwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjgwNDE0MjYsImV4cCI6MjA4MzYxNzQyNn0.sl1NqFg_YUgGVPwYcF6qif5yURWpYEquFo1oLKcowp0';
+// Note: SUPABASE_URL and SUPABASE_ANON_KEY are defined in auth.js
+// We'll define them locally in functions that need them to avoid conflicts
 
 // Initialize stats
 let currentStats = {
@@ -11,6 +10,179 @@ let currentStats = {
     incidentsToday: 0,
     isGamePage: false
 };
+
+// Auth state
+let isAuthenticated = false;
+
+// Update UI based on auth state
+function updateAuthUI() {
+    const loginForm = document.getElementById('login-form');
+    const signupForm = document.getElementById('signup-form');
+    const userInfo = document.getElementById('user-info');
+    const mainStatus = document.getElementById('main-status');
+    const mainStats = document.getElementById('main-stats');
+    const gameStats = document.getElementById('game-stats-container');
+    const dashboardBtn = document.getElementById('dashboard-btn');
+    
+    if (authManager.isAuthenticated()) {
+        // Show user info, hide forms
+        loginForm.classList.remove('active');
+        signupForm.classList.remove('active');
+        userInfo.classList.add('show');
+        document.getElementById('user-email').textContent = authManager.currentUser?.email || 'User';
+        
+        // Show main content
+        if (mainStatus) mainStatus.style.display = 'block';
+        if (mainStats) mainStats.style.display = 'grid';
+        if (gameStats) gameStats.style.display = 'block';
+        if (dashboardBtn) dashboardBtn.disabled = false;
+        
+        isAuthenticated = true;
+    } else {
+        // Show login form, hide user info
+        loginForm.classList.add('active');
+        signupForm.classList.remove('active');
+        userInfo.classList.remove('show');
+        
+        // Hide main content until logged in
+        if (mainStatus) mainStatus.style.display = 'none';
+        if (mainStats) mainStats.style.display = 'none';
+        if (gameStats) gameStats.style.display = 'none';
+        if (dashboardBtn) dashboardBtn.disabled = true;
+        
+        isAuthenticated = false;
+    }
+}
+
+// Setup auth event handlers
+function setupAuthHandlers() {
+    console.log('[SafePlayAI Popup] Setting up auth handlers...');
+    
+    // Wait for auth to be ready
+    window.addEventListener('authReady', () => {
+        console.log('[SafePlayAI Popup] Auth ready event received');
+        updateAuthUI();
+    });
+    
+    // Also check immediately in case auth is already ready
+    if (typeof authManager !== 'undefined' && authManager) {
+        console.log('[SafePlayAI Popup] Auth manager already available');
+        updateAuthUI();
+    }
+    
+    // Wait for DOM elements to be available
+    const loginBtn = document.getElementById('login-btn');
+    const signupBtn = document.getElementById('signup-btn');
+    const showSignupBtn = document.getElementById('show-signup');
+    const showLoginBtn = document.getElementById('show-login');
+    const logoutBtn = document.getElementById('logout-btn');
+    
+    if (!loginBtn || !signupBtn || !showSignupBtn || !showLoginBtn || !logoutBtn) {
+        console.error('[SafePlayAI Popup] Auth elements not found, retrying in 100ms...');
+        setTimeout(setupAuthHandlers, 100);
+        return;
+    }
+    
+    console.log('[SafePlayAI Popup] All auth elements found, attaching listeners');
+    
+    // Login form
+    loginBtn.addEventListener('click', async () => {
+        const email = document.getElementById('login-email').value;
+        const password = document.getElementById('login-password').value;
+        const errorDiv = document.getElementById('login-error');
+        const successDiv = document.getElementById('login-success');
+        
+        errorDiv.classList.remove('show');
+        successDiv.classList.remove('show');
+        
+        if (!email || !password) {
+            errorDiv.textContent = 'Please enter email and password';
+            errorDiv.classList.add('show');
+            return;
+        }
+        
+        try {
+            await authManager.signIn(email, password);
+            successDiv.textContent = 'Login successful!';
+            successDiv.classList.add('show');
+            updateAuthUI();
+            setTimeout(() => {
+                successDiv.classList.remove('show');
+            }, 2000);
+        } catch (error) {
+            errorDiv.textContent = error.message || 'Login failed';
+            errorDiv.classList.add('show');
+        }
+    });
+    
+    // Signup form
+    document.getElementById('signup-btn').addEventListener('click', async () => {
+        const email = document.getElementById('signup-email').value;
+        const password = document.getElementById('signup-password').value;
+        const errorDiv = document.getElementById('signup-error');
+        const successDiv = document.getElementById('signup-success');
+        
+        errorDiv.classList.remove('show');
+        successDiv.classList.remove('show');
+        
+        if (!email || !password) {
+            errorDiv.textContent = 'Please enter email and password';
+            errorDiv.classList.add('show');
+            return;
+        }
+        
+        if (password.length < 6) {
+            errorDiv.textContent = 'Password must be at least 6 characters';
+            errorDiv.classList.add('show');
+            return;
+        }
+        
+        try {
+            await authManager.signUp(email, password);
+            successDiv.textContent = 'Account created! You are now logged in.';
+            successDiv.classList.add('show');
+            updateAuthUI();
+            setTimeout(() => {
+                successDiv.classList.remove('show');
+            }, 2000);
+        } catch (error) {
+            errorDiv.textContent = error.message || 'Sign up failed';
+            errorDiv.classList.add('show');
+        }
+    });
+    
+    // Form toggles
+    showSignupBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        console.log('[SafePlayAI Popup] Show signup clicked');
+        document.getElementById('login-form').classList.remove('active');
+        document.getElementById('signup-form').classList.add('active');
+        document.getElementById('login-error').classList.remove('show');
+        document.getElementById('login-success').classList.remove('show');
+    });
+    
+    showLoginBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        console.log('[SafePlayAI Popup] Show login clicked');
+        document.getElementById('signup-form').classList.remove('active');
+        document.getElementById('login-form').classList.add('active');
+        document.getElementById('signup-error').classList.remove('show');
+        document.getElementById('signup-success').classList.remove('show');
+    });
+    
+    // Logout
+    logoutBtn.addEventListener('click', async () => {
+        await authManager.signOut();
+        updateAuthUI();
+        // Clear forms
+        document.getElementById('login-email').value = '';
+        document.getElementById('login-password').value = '';
+        document.getElementById('signup-email').value = '';
+        document.getElementById('signup-password').value = '';
+    });
+}
 
 // Update popup display
 function updateDisplay() {
@@ -205,9 +377,14 @@ function setupButtons() {
 window.openDashboard = openDashboard;
 window.openSettings = openSettings;
 
-// Initialize display and request stats immediately
-updateDisplay();
-requestStats();
+// Initialize auth handlers
+setupAuthHandlers();
+
+// Initialize display and request stats (only if authenticated)
+if (authManager.isAuthenticated()) {
+    updateDisplay();
+    requestStats();
+}
 
 // Setup buttons when DOM is ready
 if (document.readyState === 'loading') {
@@ -216,8 +393,8 @@ if (document.readyState === 'loading') {
     setupButtons();
 }
 
-// Request stats every 2 seconds to keep popup updated
-setInterval(requestStats, 2000);
+// Request stats every 5 seconds to keep popup updated (reduced frequency to avoid spam)
+setInterval(requestStats, 5000);
 
 // Also request stats when popup gains focus
 window.addEventListener('focus', requestStats);

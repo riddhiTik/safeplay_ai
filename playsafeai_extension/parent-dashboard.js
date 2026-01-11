@@ -5,6 +5,22 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 let allMessages = [];
 let allGames = [];
 
+// Get current user ID from storage
+async function getCurrentUserId() {
+    try {
+        const storage = await chrome.storage.local.get(['auth_user']);
+        if (storage.auth_user?.id) {
+            return storage.auth_user.id;
+        }
+        // Fallback to sync storage
+        const syncStorage = await chrome.storage.sync.get(['user_id']);
+        return syncStorage.user_id || null;
+    } catch (error) {
+        console.error('[Dashboard] Error getting user ID:', error);
+        return null;
+    }
+}
+
 // Load messages from Supabase
 async function loadMessages(refresh = false) {
     const messagesList = document.getElementById('messages-list');
@@ -14,13 +30,21 @@ async function loadMessages(refresh = false) {
     messagesList.innerHTML = '<div class="loading">Loading messages...</div>';
 
     try {
+        // Get current user ID
+        currentUserId = await getCurrentUserId();
+        
+        if (!currentUserId) {
+            messagesList.innerHTML = '<div class="no-messages"><h3>Please log in</h3><p>You need to be logged in to view your flagged messages. Please log in through the extension popup.</p></div>';
+            return;
+        }
+
         const gameFilter = document.getElementById('game-filter').value;
         const dateFrom = document.getElementById('date-from').value;
         const dateTo = document.getElementById('date-to').value;
         const limit = parseInt(document.getElementById('limit').value);
 
-        // Build query
-        let query = `${SUPABASE_URL}/rest/v1/toxic_messages?select=*&order=created_at.desc&limit=${limit}`;
+        // Build query - filter by user_id
+        let query = `${SUPABASE_URL}/rest/v1/toxic_messages?select=*&order=created_at.desc&limit=${limit}&user_id=eq.${currentUserId}`;
 
         if (gameFilter) {
             query += `&game_name=eq.${encodeURIComponent(gameFilter)}`;
@@ -66,8 +90,17 @@ async function loadMessages(refresh = false) {
 // Load list of games for filter
 async function loadGameList() {
     try {
+        // Get current user ID
+        if (!currentUserId) {
+            currentUserId = await getCurrentUserId();
+        }
+        
+        if (!currentUserId) {
+            return; // Can't load games without user ID
+        }
+        
         const response = await fetch(
-            `${SUPABASE_URL}/rest/v1/toxic_messages?select=game_name&order=game_name.asc`,
+            `${SUPABASE_URL}/rest/v1/toxic_messages?select=game_name&order=game_name.asc&user_id=eq.${currentUserId}`,
             {
                 method: 'GET',
                 headers: {
@@ -199,8 +232,77 @@ function setDefaultDates() {
 // Expose loadMessages to window for onclick handlers
 window.loadMessages = loadMessages;
 
+// Handle auth redirect from email confirmation
+function handleAuthRedirect() {
+    const hash = window.location.hash;
+    if (hash.includes('access_token')) {
+        console.log('[Dashboard] Auth redirect detected');
+        try {
+            // Extract token from URL hash
+            const params = new URLSearchParams(hash.substring(1));
+            const accessToken = params.get('access_token');
+            const refreshToken = params.get('refresh_token');
+            const expiresAt = params.get('expires_at');
+            
+            if (accessToken) {
+                // Store the session
+                chrome.storage.local.set({
+                    auth_session: {
+                        access_token: accessToken,
+                        refresh_token: refreshToken,
+                        expires_at: expiresAt ? parseInt(expiresAt) * 1000 : Date.now() + 3600000
+                    }
+                }, async () => {
+                    // Get user info
+                    try {
+                        const response = await fetch('https://rfckejeoneliaxzsoffp.supabase.co/auth/v1/user', {
+                            headers: {
+                                'apikey': SUPABASE_ANON_KEY,
+                                'Authorization': `Bearer ${accessToken}`
+                            }
+                        });
+                        
+                        if (response.ok) {
+                            const user = await response.json();
+                            await chrome.storage.local.set({ auth_user: user });
+                            await chrome.storage.sync.set({ user_id: user.id });
+                            
+                            // Show success message
+                            const messagesList = document.getElementById('messages-list');
+                            if (messagesList) {
+                                messagesList.innerHTML = `
+                                    <div class="no-messages" style="text-align: center; padding: 40px;">
+                                        <h3 style="color: #4CAF50; margin-bottom: 10px;">✅ Email Confirmed!</h3>
+                                        <p>You are now logged in. Your flagged messages will appear here.</p>
+                                        <button class="button" onclick="location.reload()" style="margin-top: 20px; padding: 10px 20px; background: #667eea; color: white; border: none; border-radius: 6px; cursor: pointer;">Continue</button>
+                                    </div>
+                                `;
+                            }
+                            
+                            // Clean URL
+                            window.history.replaceState({}, document.title, window.location.pathname);
+                            
+                            // Reload messages after a short delay
+                            setTimeout(() => {
+                                loadMessages();
+                            }, 1000);
+                        }
+                    } catch (error) {
+                        console.error('[Dashboard] Error fetching user info:', error);
+                    }
+                });
+            }
+        } catch (error) {
+            console.error('[Dashboard] Error handling auth redirect:', error);
+        }
+    }
+}
+
 // Initialize
 window.addEventListener('DOMContentLoaded', () => {
+    // Handle auth redirect first
+    handleAuthRedirect();
+    
     setDefaultDates();
     loadMessages();
     
