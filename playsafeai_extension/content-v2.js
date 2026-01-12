@@ -14,7 +14,7 @@
 
   const CONFIG = {
     GROQ_API_KEY: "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",
-    GROQ_MODEL: "llama3-8b-8192",
+    GROQ_MODEL: "llama-3.1-8b-instant", // Updated to active model
     GROQ_URL: "https://api.groq.com/openai/v1/chat/completions",
     DEBUG: true,
   };
@@ -78,7 +78,7 @@
   }
 
   // ============================================================================
-  // TOXICITY CHECK WITH AI + FALLBACK
+  // TOXICITY CHECK - AI FIRST, FALLBACK SECOND
   // ============================================================================
 
   async function isToxic(text) {
@@ -86,21 +86,7 @@
 
     console.log(`[SafePlayAI] 🔍 Checking toxicity for: "${text}"`);
 
-    // ALWAYS check fallback first to ensure highlighting works
-    const toxicWords = ["fuck", "fucking", "shit", "bitch", "ass", "dick", "kill", "die", "suck", "stupid", "idiot", "retard", "noob", "trash"];
-    const lower = text.toLowerCase();
-    const foundToxic = toxicWords.some(w => {
-      const found = lower.includes(w);
-      if (found) console.log(`[SafePlayAI] 🔴 Found toxic word: "${w}" in "${text}"`);
-      return found;
-    });
-    
-    if (foundToxic) {
-      console.log(`[SafePlayAI] ✅ FALLBACK: "${text}" is TOXIC`);
-      return true;
-    }
-
-    // Try AI as secondary check
+    // PRIORITY 1: Try AI first
     const prompt = `Is this message toxic for a children's game chat? Reply only "YES" or "NO":
 "${text}"`;
 
@@ -108,12 +94,22 @@
     
     if (aiResult) {
       const toxic = aiResult.toUpperCase().includes("YES");
-      console.log(`[SafePlayAI] 🤖 AI says "${text}" is ${toxic ? "TOXIC" : "SAFE"}`);
+      console.log(`[SafePlayAI] 🤖 AI PRIORITY: "${text}" is ${toxic ? "TOXIC" : "SAFE"}`);
       return toxic;
     }
 
-    console.log(`[SafePlayAI] ✅ "${text}" is SAFE (no toxic words found, AI failed)`);
-    return false;
+    // FALLBACK: Only use word list if AI fails
+    console.log(`[SafePlayAI] ⚠️ AI failed, using fallback word detection...`);
+    const toxicWords = ["fuck", "fucking", "shit", "bitch", "ass", "dick", "kill", "die", "suck", "stupid", "idiot", "retard", "noob", "trash"];
+    const lower = text.toLowerCase();
+    const foundToxic = toxicWords.some(w => {
+      const found = lower.includes(w);
+      if (found) console.log(`[SafePlayAI] 🔴 Fallback found toxic word: "${w}" in "${text}"`);
+      return found;
+    });
+    
+    console.log(`[SafePlayAI] ✅ FALLBACK: "${text}" is ${foundToxic ? "TOXIC" : "SAFE"}`);
+    return foundToxic;
   }
 
   // ============================================================================
@@ -145,42 +141,139 @@
   }
 
   // ============================================================================
-  // SCAN ALL MESSAGES
+  // AI DOM ANALYSIS - FIND CHAT ELEMENTS
+  // ============================================================================
+
+  async function analyzeDOMWithAI() {
+    console.log("[SafePlayAI] 🤖 === AI DOM ANALYSIS START ===");
+    
+    // Create DOM snapshot
+    const domSnapshot = [];
+    document.querySelectorAll('div, section, ul, aside').forEach((el, i) => {
+      if (i > 50) return;
+      
+      const cls = (el.className || '').toString();
+      const id = el.id || '';
+      const childCount = el.children.length;
+      const text = (el.textContent || '').substring(0, 100).replace(/\s+/g, ' ');
+      
+      if (childCount >= 2 || cls.toLowerCase().includes('msg') || cls.toLowerCase().includes('chat') || 
+          id.toLowerCase().includes('chat') || id.toLowerCase().includes('msg') || text.includes(':')) {
+        domSnapshot.push({
+          index: i,
+          tag: el.tagName,
+          class: cls.substring(0, 60),
+          id: id,
+          children: childCount,
+          sample: text.substring(0, 80)
+        });
+      }
+    });
+    
+    console.log("[SafePlayAI] 📊 DOM Snapshot for AI:", JSON.stringify(domSnapshot, null, 2));
+    
+    const prompt = `You are analyzing a gaming website DOM to find chat message elements.
+
+DOM elements found:
+${JSON.stringify(domSnapshot, null, 2)}
+
+Task: Find the CSS selector for individual CHAT MESSAGE elements (not the container).
+
+Rules:
+- Look for repeated elements with similar classes
+- Messages usually contain ":" pattern like "Username: message"
+- Return ONLY the CSS selector, nothing else
+- Examples: ".user-msg-item" or ".msg-item" or "#chatId > div"
+
+If no chat found, respond: NONE`;
+
+    console.log("[SafePlayAI] 🤖 AI DOM Request:", prompt);
+    
+    const aiResponse = await askAI(prompt, 100);
+    
+    console.log("[SafePlayAI] 🤖 AI DOM Response:", aiResponse);
+    
+    if (aiResponse && aiResponse !== 'NONE' && aiResponse.length < 50) {
+      const selector = aiResponse.replace(/['"]/g, '').trim();
+      
+      try {
+        const elements = document.querySelectorAll(selector);
+        console.log(`[SafePlayAI] ✅ AI suggested selector "${selector}" found ${elements.length} elements`);
+        
+        if (elements.length >= 1) {
+          console.log("[SafePlayAI] 🎯 AI DOM Analysis SUCCESS!");
+          return selector;
+        }
+      } catch (e) {
+        console.log(`[SafePlayAI] ❌ Invalid selector from AI: "${selector}"`);
+      }
+    }
+    
+    console.log("[SafePlayAI] ❌ AI DOM Analysis FAILED");
+    return null;
+  }
+
+  // ============================================================================
+  // SCAN ALL MESSAGES WITH AI DOM ANALYSIS
   // ============================================================================
 
   async function scanAllMessages() {
-    console.log("[SafePlayAI] 🔍 Scanning for messages...");
+    console.log("[SafePlayAI] 🔍 === MESSAGE SCANNING START ===");
     
-    // Find ALL potential message elements
-    const allElements = document.querySelectorAll('div, p, span, li');
-    let messageCount = 0;
+    // Step 1: Try AI DOM analysis first
+    let aiSelector = await analyzeDOMWithAI();
     
-    for (const el of allElements) {
-      // Skip if already processed
-      if (el.getAttribute('data-scanned') === 'true') continue;
+    let messageElements = [];
+    
+    if (aiSelector) {
+      try {
+        messageElements = Array.from(document.querySelectorAll(aiSelector));
+        console.log(`[SafePlayAI] ✅ Using AI selector: "${aiSelector}" (${messageElements.length} elements)`);
+      } catch (e) {
+        console.log(`[SafePlayAI] ❌ AI selector failed: ${e.message}`);
+      }
+    }
+    
+    // Step 2: Fallback to heuristic scanning
+    if (messageElements.length === 0) {
+      console.log("[SafePlayAI] 🔄 Falling back to heuristic scanning...");
+      
+      const allElements = document.querySelectorAll('div, p, span, li');
+      let messageCount = 0;
+      
+      for (const el of allElements) {
+        if (el.getAttribute('data-scanned') === 'true') continue;
+        
+        const text = el.textContent?.trim() || '';
+        if (text.length < 3 || text.length > 200) continue;
+        if (el.children.length > 5) continue;
+        
+        const looksLikeMessage = 
+          text.includes(':') ||
+          el.className.toLowerCase().includes('message') ||
+          el.className.toLowerCase().includes('chat') ||
+          el.className.toLowerCase().includes('msg') ||
+          el.closest('[class*="chat"]') ||
+          el.closest('[class*="message"]') ||
+          el.closest('[class*="msg"]');
+        
+        if (looksLikeMessage) {
+          messageElements.push(el);
+          messageCount++;
+        }
+      }
+      
+      console.log(`[SafePlayAI] 🔍 Heuristic found ${messageCount} potential messages`);
+    }
+    
+    // Step 3: Process each message for toxicity
+    console.log(`[SafePlayAI] 🧪 Processing ${messageElements.length} messages for toxicity...`);
+    
+    for (const el of messageElements) {
+      el.setAttribute('data-scanned', 'true');
       
       const text = el.textContent?.trim() || '';
-      
-      // Skip if no text or too long/short
-      if (text.length < 3 || text.length > 200) continue;
-      
-      // Skip if too many children (probably container)
-      if (el.children.length > 5) continue;
-      
-      // Look for chat-like patterns
-      const looksLikeMessage = 
-        text.includes(':') ||  // "Username: message"
-        el.className.toLowerCase().includes('message') ||
-        el.className.toLowerCase().includes('chat') ||
-        el.closest('[class*="chat"]') ||
-        el.closest('[class*="message"]');
-      
-      if (!looksLikeMessage) continue;
-      
-      el.setAttribute('data-scanned', 'true');
-      messageCount++;
-      
-      console.log(`[SafePlayAI] Found message ${messageCount}: "${text.substring(0, 40)}..."`);
+      console.log(`[SafePlayAI] 📝 Checking message: "${text.substring(0, 50)}..."`);
       
       // Extract message part (after username:)
       let messageText = text;
@@ -193,7 +286,7 @@
       
       if (messageText.length < 2) continue;
       
-      // Check toxicity
+      // Check toxicity with detailed logging
       const toxic = await isToxic(messageText);
       
       if (toxic) {
@@ -201,7 +294,7 @@
       }
     }
     
-    console.log(`[SafePlayAI] Scanned ${messageCount} messages`);
+    console.log("[SafePlayAI] ✅ === MESSAGE SCANNING COMPLETE ===");
   }
 
   // ============================================================================
@@ -234,6 +327,7 @@
 
   window.SafePlayAI = {
     scan: scanAllMessages,
+    analyzeDom: analyzeDOMWithAI,
     test: async (text) => {
       console.log(`Testing: "${text}"`);
       const result = await isToxic(text);

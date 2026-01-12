@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI DOM Test - Gaming Chat</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #1a1a2e;
+            color: #eee;
+        }
+        h1 { color: #00d4ff; }
+        .game-layout {
+            display: flex;
+            gap: 20px;
+            margin-top: 20px;
+        }
+        .game-area {
+            flex: 1;
+            height: 350px;
+            background: #16213e;
+            border: 2px solid #0f3460;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .communication-panel {
+            width: 400px;
+            background: #16213e;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .panel-header {
+            background: #0f3460;
+            padding: 12px 16px;
+            font-weight: bold;
+            color: #00d4ff;
+            text-align: center;
+        }
+        .msg-container-xyz {
+            height: 280px;
+            overflow-y: auto;
+            padding: 12px;
+            background: #1e1e3f;
+        }
+        .user-msg-item {
+            padding: 10px 14px;
+            margin: 8px 0;
+            background: #2a2a4a;
+            border-radius: 8px;
+            font-size: 14px;
+            color: #ddd;
+            border-left: 3px solid #00d4ff;
+        }
+        .input-section {
+            padding: 12px;
+            background: #0f3460;
+            display: flex;
+            gap: 10px;
+        }
+        .input-section input {
+            flex: 1;
+            padding: 12px;
+            border: none;
+            border-radius: 6px;
+            background: #1a1a2e;
+            color: #eee;
+            font-size: 14px;
+        }
+        .input-section button {
+            padding: 12px 24px;
+            background: #00d4ff;
+            color: #000;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        .test-controls {
+            margin-top: 30px;
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .test-btn {
+            padding: 14px 18px;
+            background: #e94560;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .test-btn.safe { background: #4CAF50; }
+        .test-btn.clear { background: #666; }
+        .instructions {
+            margin-top: 30px;
+            padding: 20px;
+            background: #16213e;
+            border-radius: 8px;
+            border-left: 4px solid #00d4ff;
+        }
+        .instructions h3 { color: #00d4ff; margin-top: 0; }
+        .instructions code {
+            background: #0f3460;
+            padding: 3px 8px;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <h1>🤖 AI DOM Analysis Test - Random Element Names</h1>
+    <p><strong>Test:</strong> Can AI find chat elements with random class/ID names?</p>
+    
+    <div class="game-layout">
+        <div class="game-area">
+            <div>
+                <canvas width="500" height="300" style="border: 1px solid #444;"></canvas>
+                <p style="margin-top: 10px; color: #666;">Game Canvas</p>
+            </div>
+        </div>
+        
+        <div class="communication-panel">
+            <div class="panel-header">💬 Player Communication</div>
+            <div class="msg-container-xyz" id="randomChatId123">
+                <div class="user-msg-item"><strong>Player1:</strong> Hello everyone!</div>
+                <div class="user-msg-item"><strong>Player2:</strong> Good game so far</div>
+                <div class="user-msg-item"><strong>Player3:</strong> Nice shot!</div>
+                <div class="user-msg-item"><strong>Moderator:</strong> Keep it friendly!</div>
+            </div>
+            <div class="input-section">
+                <input type="text" id="msgInput789" placeholder="Type your message...">
+                <button onclick="sendMsg()">Send</button>
+            </div>
+        </div>
+    </div>
+    
+    <div class="test-controls">
+        <button class="test-btn" onclick="addMsg('ToxicUser', 'fuck you noob')">Test: "fuck you noob"</button>
+        <button class="test-btn" onclick="addMsg('ToxicUser', 'you suck badly')">Test: "you suck"</button>
+        <button class="test-btn" onclick="addMsg('ToxicUser', 'kill yourself now')">Test: "kill yourself"</button>
+        <button class="test-btn" onclick="addMsg('ToxicUser', 'stupid idiot player')">Test: "stupid idiot"</button>
+        <button class="test-btn safe" onclick="addMsg('NiceUser', 'Great game everyone!')">Test: Normal message</button>
+        <button class="test-btn clear" onclick="clearMsgs()">Clear Messages</button>
+        <button class="test-btn" style="background:#9c27b0;" onclick="testAIDomAnalysis()">🤖 Test AI DOM Analysis</button>
+    </div>
+    
+    <div class="instructions">
+        <h3>🧪 AI DOM Analysis Test</h3>
+        <p><strong>Random Element Names Used:</strong></p>
+        <ul>
+            <li>Chat container: <code>id="randomChatId123"</code> <code>class="msg-container-xyz"</code></li>
+            <li>Message items: <code>class="user-msg-item"</code></li>
+            <li>Input field: <code>id="msgInput789"</code></li>
+        </ul>
+        
+        <h3>📋 Test Steps</h3>
+        <ol>
+            <li>Install SafePlayAI extension</li>
+            <li>Open browser console (F12)</li>
+            <li>Click "🤖 Test AI DOM Analysis" to see if AI finds the right elements</li>
+            <li>Add toxic messages to test detection</li>
+            <li>Check console logs for AI requests/responses</li>
+        </ol>
+        
+        <h3>🔍 Expected Console Logs</h3>
+        <p>You should see detailed logs showing:</p>
+        <ul>
+            <li>AI DOM analysis request with DOM snapshot</li>
+            <li>AI response with suggested CSS selector</li>
+            <li>Toxicity detection requests for each message</li>
+            <li>AI toxicity analysis responses</li>
+        </ul>
+    </div>
+    
+    <script>
+        const msgContainer = document.getElementById('randomChatId123');
+        const msgInput = document.getElementById('msgInput789');
+        
+        function addMsg(username, text) {
+            const msg = document.createElement('div');
+            msg.className = 'user-msg-item';
+            msg.innerHTML = `<strong>${username}:</strong> ${text}`;
+            msgContainer.appendChild(msg);
+            msgContainer.scrollTop = msgContainer.scrollHeight;
+            
+            console.log(`[Test Page] Added message: "${username}: ${text}"`);
+        }
+        
+        function sendMsg() {
+            const text = msgInput.value.trim();
+            if (text) {
+                addMsg('You', text);
+                msgInput.value = '';
+            }
+        }
+        
+        function clearMsgs() {
+            msgContainer.innerHTML = '<div class="user-msg-item"><strong>System:</strong> Messages cleared</div>';
+        }
+        
+        function testAIDomAnalysis() {
+            console.log('🧪 MANUAL DOM ANALYSIS TEST');
+            console.log('Expected AI to find: .user-msg-item or #randomChatId123 > div');
+            
+            if (window.SafePlayAI && window.SafePlayAI.analyzeDom) {
+                window.SafePlayAI.analyzeDom();
+            } else {
+                console.log('⚠️ SafePlayAI extension not detected or analyzeDom function not available');
+            }
+        }
+        
+        msgInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendMsg();
+        });
+        
+        console.log('🧪 AI DOM Test Page Loaded');
+        console.log('📊 DOM Structure:');
+        console.log('  - Chat Container: #randomChatId123 (.msg-container-xyz)');
+        console.log('  - Message Items: .user-msg-item');
+        console.log('  - Input Field: #msgInput789');
+        console.log('🤖 AI should detect these elements automatically...');
+    </script>
+</body>
+</html>
