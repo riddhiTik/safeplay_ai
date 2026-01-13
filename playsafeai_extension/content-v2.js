@@ -284,249 +284,132 @@
     return snapshot;
   }
 
-  async function confirmChatWithAI(container, inputType) {
-    if (!container) return false;
-    
-    // Get full DOM snapshot for context
-    const domSnapshot = getDOMSnapshot();
-    
-    const className = (container.className || '').toString().substring(0, 150);
-    const id = container.id || '';
-    const childCount = container.children.length;
-    const textPreview = (container.textContent || '').substring(0, 500).replace(/\s+/g, ' ');
-    const hasInput = container.querySelector('input, textarea, [contenteditable], [role="textbox"]') !== null;
-    
-    console.log("[SafePlayAI] 🤖 Confirming container with AI:");
-    console.log("[SafePlayAI]   Tag:", container.tagName);
-    console.log("[SafePlayAI]   Class:", className.substring(0, 60));
-    console.log("[SafePlayAI]   ID:", id);
-    console.log("[SafePlayAI]   Children:", childCount);
-    console.log("[SafePlayAI]   Has Input:", hasInput);
-    console.log("[SafePlayAI]   Input Type:", inputType);
-    
-    const prompt = `Is this container a CHAT/MESSAGE area where users send text messages?
-
-=== CONTAINER TO CHECK ===
-- Tag: ${container.tagName}
-- Class: "${className}"
-- ID: "${id}"
-- Children: ${childCount}
-- Has input field: ${hasInput}
-- Input type nearby: ${inputType}
-- Text content preview: "${textPreview.substring(0, 400)}"
-
-=== PAGE CONTEXT ===
-Total inputs on page: ${domSnapshot.inputs.length}
-Total containers: ${domSnapshot.containers.length}
-
-=== CRITERIA FOR CHAT ===
-A chat area has:
-1. Multiple messages from users
-2. An input field to type messages
-3. Usually has class/id with: chat, message, conversation, thread
-
-Answer ONLY: YES or NO`;
-
-    const response = await askAI(prompt, 10);
-    
-    if (response) {
-      const isChat = response.toUpperCase().includes('YES');
-      console.log("[SafePlayAI] 🤖 AI confirmation:", isChat ? "✅ YES - It's a chat!" : "❌ NO - Not a chat");
-      return isChat;
-    }
-    
-    console.log("[SafePlayAI] 🤖 AI did not respond, using fallback check");
-    // Fallback: if container has input and multiple children, consider it chat
-    return hasInput && childCount >= 3;
-  }
-
   // ============================================================================
-  // FIND ALL CHAT CONTAINERS
+  // FIND ALL CHAT CONTAINERS - SINGLE AI CALL (FAST)
   // ============================================================================
-
-  // Let AI analyze FULL DOM and suggest chat containers
-  async function askAIForChatContainers() {
-    const domSnapshot = getDOMSnapshot();
-    
-    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
-    console.log("[SafePlayAI] 🤖 ASKING AI TO FIND CHAT CONTAINERS");
-    console.log("[SafePlayAI] 🤖 Sending FULL DOM to AI:");
-    console.log("[SafePlayAI]   - Inputs:", domSnapshot.inputs.length);
-    console.log("[SafePlayAI]   - Containers:", domSnapshot.containers.length);
-    console.log("[SafePlayAI]   - Top-level elements:", domSnapshot.fullDOM.length);
-    
-    // Log all inputs for debugging
-    console.log("[SafePlayAI] 📝 ALL INPUT ELEMENTS:");
-    domSnapshot.inputs.forEach((inp, i) => {
-      console.log(`[SafePlayAI]   ${i+1}. ${inp.tag} type="${inp.type}" placeholder="${inp.placeholder}" class="${inp.class}" disabled=${inp.disabled}`);
-    });
-    
-    // Log containers with inputs
-    const containersWithInputs = domSnapshot.containers.filter(c => c.hasInput);
-    console.log("[SafePlayAI] 📦 CONTAINERS WITH INPUTS:", containersWithInputs.length);
-    containersWithInputs.forEach((c, i) => {
-      console.log(`[SafePlayAI]   ${i+1}. ${c.tag} class="${c.class}" id="${c.id}" children=${c.children}`);
-    });
-    
-    const prompt = `You are analyzing a webpage DOM to find CHAT/MESSAGE areas where users type and send messages.
-
-=== ALL INPUT ELEMENTS ON PAGE ===
-${JSON.stringify(domSnapshot.inputs, null, 1)}
-
-=== ALL CONTAINERS ON PAGE (with text preview) ===
-${JSON.stringify(domSnapshot.containers.slice(0, 30), null, 1)}
-
-=== PAGE STRUCTURE (top-level elements) ===
-${JSON.stringify(domSnapshot.fullDOM, null, 1)}
-
-=== YOUR TASK ===
-Find the container(s) that are CHAT or MESSAGE areas. A chat area typically has:
-1. An input field where users TYPE messages (input, textarea, contenteditable, role=textbox)
-2. A list of messages from multiple users
-3. Class/ID names containing: chat, message, conversation, thread, comment, feed
-
-Look at ALL containers, especially those with "hasInput: true".
-The chat container is usually the PARENT of the input field.
-
-=== RESPONSE FORMAT ===
-Return ONLY the class name(s) or ID(s) of chat container(s).
-Format: CHAT: classname1, classname2
-If no chat found: NONE
-
-IMPORTANT: Look at the "class" and "id" fields carefully. Return the exact class/id string.`;
-
-    const response = await askAI(prompt, 150);
-    
-    if (response) {
-      console.log("[SafePlayAI] 🤖 AI RESPONSE:", response);
-      return response;
-    }
-    
-    console.log("[SafePlayAI] 🤖 AI did not respond");
-    return null;
-  }
 
   async function findChatContainers() {
     console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
-    console.log("[SafePlayAI] 🔍 STARTING CHAT CONTAINER DETECTION");
+    console.log("[SafePlayAI] 🔍 FAST CHAT DETECTION (SINGLE AI CALL)");
     console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
     
     const inputs = findAllInputElements();
     
     if (inputs.length === 0) {
       console.log("[SafePlayAI] ❌ No input elements found on page");
-      console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
       return [];
     }
     
-    // First, ask AI to suggest chat containers from full DOM
-    const aiSuggestion = await askAIForChatContainers();
-    const suggestedSelectors = [];
+    // Get full DOM snapshot
+    const domSnapshot = getDOMSnapshot();
     
-    if (aiSuggestion && !aiSuggestion.toUpperCase().includes('NONE')) {
-      // Extract class names and IDs from AI response
-      // Look for patterns like: CHAT: classname, another-class
-      const cleanResponse = aiSuggestion.replace(/CHAT:/gi, '').trim();
-      const parts = cleanResponse.split(/[,\s]+/);
-      
-      for (const part of parts) {
-        const cleaned = part.trim().replace(/['"]/g, '');
-        if (cleaned.length > 2 && !['YES', 'NO', 'THE', 'AND', 'OR', 'IS', 'ARE', 'NONE'].includes(cleaned.toUpperCase())) {
-          suggestedSelectors.push(cleaned);
-        }
-      }
-      
-      console.log("[SafePlayAI] 🤖 AI suggested selectors:", suggestedSelectors);
-    } else {
-      console.log("[SafePlayAI] 🤖 AI found no chat containers");
-    }
+    // Log inputs for debugging
+    console.log("[SafePlayAI] 📝 ALL INPUT ELEMENTS:");
+    domSnapshot.inputs.forEach((inp, i) => {
+      console.log(`[SafePlayAI]   ${i+1}. ${inp.tag} type="${inp.type}" placeholder="${inp.placeholder}" class="${inp.class}"`);
+    });
     
-    // Find containers from inputs (as backup/additional)
+    // Find candidate containers from inputs (local, no AI)
     const candidateMap = new Map();
     
-    console.log("[SafePlayAI] 📦 Finding containers from input elements...");
-    for (const { element, type, priority } of inputs) {
+    for (const { element, type } of inputs) {
       const { container, score } = findContainerFromInput(element);
       if (container) {
         const existing = candidateMap.get(container);
         if (!existing || score > existing.score) {
-          candidateMap.set(container, { score, inputType: type, priority, source: 'input-parent' });
-          console.log("[SafePlayAI]   Found container from " + type + ": " + (container.className?.substring(0, 40) || container.tagName));
+          candidateMap.set(container, { score, inputType: type });
         }
-      }
-    }
-    
-    // Try to find containers by AI-suggested selectors
-    console.log("[SafePlayAI] 📦 Looking for AI-suggested containers...");
-    for (const selector of suggestedSelectors) {
-      try {
-        // Try as class
-        let elements = document.querySelectorAll('.' + selector);
-        if (elements.length === 0) {
-          // Try as ID
-          elements = document.querySelectorAll('#' + selector);
-        }
-        if (elements.length === 0) {
-          // Try as partial class match
-          elements = document.querySelectorAll('[class*="' + selector + '"]');
-        }
-        
-        elements.forEach(el => {
-          if (!candidateMap.has(el)) {
-            candidateMap.set(el, { score: 15, inputType: 'ai-suggested', priority: 20, source: 'ai-suggestion' });
-            console.log("[SafePlayAI]   ✅ Added AI-suggested: " + selector + " → " + el.tagName + "." + (el.className?.substring(0, 30) || ''));
-          }
-        });
-      } catch (e) {
-        console.log("[SafePlayAI]   ⚠️ Invalid selector:", selector);
       }
     }
     
     const candidates = Array.from(candidateMap.entries())
-      .map(([container, data]) => ({ container, ...data }))
-      .sort((a, b) => b.priority - a.priority);
+      .map(([container, data], index) => ({
+        index: index + 1,
+        container,
+        ...data,
+        className: (container.className || '').toString().substring(0, 100),
+        id: container.id || '',
+        tag: container.tagName,
+        childCount: container.children.length,
+        hasInput: true,
+        textPreview: (container.textContent || '').substring(0, 200).replace(/\s+/g, ' ')
+      }))
+      .slice(0, 10); // Max 10 candidates
     
-    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
+    if (candidates.length === 0) {
+      console.log("[SafePlayAI] ❌ No candidate containers found");
+      return [];
+    }
+    
     console.log("[SafePlayAI] 📦 CANDIDATE CONTAINERS:", candidates.length);
-    candidates.forEach((c, i) => {
-      console.log(`[SafePlayAI]   ${i+1}. [P${c.priority}] [${c.source}] ${c.container.tagName}`);
-      console.log(`[SafePlayAI]      Class: ${c.container.className?.substring(0, 60) || '(none)'}`);
-      console.log(`[SafePlayAI]      ID: ${c.container.id || '(none)'}`);
+    candidates.forEach(c => {
+      console.log(`[SafePlayAI]   ${c.index}. ${c.tag} class="${c.className.substring(0, 50)}" children=${c.childCount}`);
     });
-    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
     
-    // If AI suggested containers, prioritize them
-    const aiCandidates = candidates.filter(c => c.source === 'ai-suggestion');
-    const inputCandidates = candidates.filter(c => c.source === 'input-parent');
+    // Create numbered list for AI
+    const candidateList = candidates.map(c => 
+      `${c.index}. Tag: ${c.tag}, Class: "${c.className}", ID: "${c.id}", Children: ${c.childCount}, Text: "${c.textPreview.substring(0, 100)}"`
+    ).join('\n');
     
-    // Ask AI to confirm each candidate (AI suggestions first)
+    // SINGLE AI CALL - Ask AI to identify which candidates are chat areas
+    console.log("[SafePlayAI] 🤖 Asking AI to identify chat containers (SINGLE CALL)...");
+    
+    const prompt = `Analyze these webpage containers and identify which ones are CHAT/MESSAGE areas.
+
+=== PAGE INPUTS ===
+${JSON.stringify(domSnapshot.inputs.slice(0, 8), null, 1)}
+
+=== CANDIDATE CONTAINERS ===
+${candidateList}
+
+=== CRITERIA FOR CHAT ===
+A chat area has:
+- Multiple user messages displayed
+- Input field to type messages
+- Class/ID with: chat, message, conversation, thread, comment
+
+=== RESPONSE FORMAT ===
+List the NUMBER(s) of containers that ARE chat areas.
+Format: CHAT: 1, 3
+If none are chat: NONE
+
+Answer with numbers only, no explanation.`;
+
+    const response = await askAI(prompt, 50);
+    
     const confirmed = [];
-    const toCheck = [...aiCandidates, ...inputCandidates];
     
-    console.log("[SafePlayAI] 🤖 Confirming candidates with AI...");
-    for (const { container, inputType, source } of toCheck) {
-      if (confirmed.length >= 3) {
-        console.log("[SafePlayAI] ⏹️ Already found 3 chat containers, stopping");
-        break;
+    if (response && !response.toUpperCase().includes('NONE')) {
+      console.log("[SafePlayAI] 🤖 AI RESPONSE:", response);
+      
+      // Extract numbers from response
+      const numbers = response.match(/\d+/g) || [];
+      
+      for (const numStr of numbers) {
+        const num = parseInt(numStr);
+        const candidate = candidates.find(c => c.index === num);
+        if (candidate && !confirmed.includes(candidate.container)) {
+          confirmed.push(candidate.container);
+          console.log("[SafePlayAI] ✅ CONFIRMED #" + num + ":", candidate.className.substring(0, 40));
+        }
       }
+    } else {
+      console.log("[SafePlayAI] 🤖 AI found no chat containers");
       
-      console.log("[SafePlayAI] 🔍 Checking: " + container.tagName + " (" + source + ")");
-      const isChat = await confirmChatWithAI(container, inputType);
-      
-      if (isChat) {
-        confirmed.push(container);
-        console.log("[SafePlayAI] ✅ CONFIRMED CHAT #" + confirmed.length + ": " + container.className?.substring(0, 40));
+      // Fallback: use highest scoring candidate with input
+      if (candidates.length > 0) {
+        const best = candidates[0];
+        if (best.childCount >= 3) {
+          confirmed.push(best.container);
+          console.log("[SafePlayAI] 📦 Fallback: using best candidate:", best.className.substring(0, 40));
+        }
       }
     }
     
     console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
-    console.log("[SafePlayAI] 🎯 FINAL CONFIRMED CHAT CONTAINERS:", confirmed.length);
+    console.log("[SafePlayAI] 🎯 CONFIRMED CHAT CONTAINERS:", confirmed.length);
     confirmed.forEach((c, i) => {
-      console.log(`[SafePlayAI]   Chat #${i+1}:`);
-      console.log(`[SafePlayAI]     Tag: ${c.tagName}`);
-      console.log(`[SafePlayAI]     Class: ${c.className?.substring(0, 80)}`);
-      console.log(`[SafePlayAI]     ID: ${c.id || '(none)'}`);
-      console.log(`[SafePlayAI]     Element:`, c);
+      console.log(`[SafePlayAI]   Chat #${i+1}: ${c.tagName} - ${c.className?.substring(0, 60)}`);
     });
     console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
     
