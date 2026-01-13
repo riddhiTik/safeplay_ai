@@ -1,35 +1,33 @@
 // ============================================================================
-// SafePlayAI - AI-Powered Gaming Chat Toxicity Detector
+// SafePlayAI - AI-Powered Gaming Chat Toxicity Detector v5
 // 
 // LOGIC:
-// 1. Find all INPUT elements (input, textarea, contenteditable)
-// 2. For each input, find parent container that likely holds chat messages
-// 3. Use AI to confirm if container is a chat area
-// 4. Scan messages in confirmed chat container
-// 5. Use AI to check toxicity of each message
-// 6. Add ⚠️ TOXIC badge next to toxic messages
+// 1. Find ALL input elements with PRIORITY order (skip disabled)
+// 2. For each input, find parent container that holds chat messages
+// 3. Use AI to confirm ALL containers that are chat areas
+// 4. Monitor ALL confirmed chat containers for toxicity
+// 5. Re-apply badges when DOM re-renders
 // ============================================================================
 
 (function () {
   "use strict";
 
-  console.log("[SafePlayAI] 🎮 Starting Chat Toxicity Monitor v3...");
+  console.log("[SafePlayAI] 🎮 Starting Chat Toxicity Monitor v5...");
 
   // ============================================================================
   // STATE
   // ============================================================================
   
-  let chatContainers = []; // Can have multiple chat areas
-  let processedMessages = new WeakSet(); // Track processed DOM elements
-  let toxicTexts = new Set(); // Store texts that ARE toxic (for re-applying badges)
-  let checkedTexts = new Set(); // Store texts we've already checked with AI
+  let chatContainers = [];
+  let toxicTexts = new Set();
+  let checkedTexts = new Set();
   let observer = null;
   let isInitialized = false;
   let retryCount = 0;
   const MAX_RETRIES = 6;
 
   // ============================================================================
-  // AI API - Calls background script to avoid CORS
+  // AI API
   // ============================================================================
 
   async function askAI(prompt, maxTokens = 50) {
@@ -51,50 +49,116 @@
             }
             
             if (response?.success && response?.result) {
-              console.log("[SafePlayAI] ✅ AI:", response.result.substring(0, 100));
+              console.log("[SafePlayAI] ✅ AI:", response.result.substring(0, 80));
               resolve(response.result);
             } else {
-              console.log("[SafePlayAI] ⚠️ AI failed:", response?.error || "no response");
               resolve(null);
             }
           }
         );
       } catch (e) {
-        console.error("[SafePlayAI] ❌ Exception:", e.message);
         resolve(null);
       }
     });
   }
 
   // ============================================================================
-  // STEP 1: Find all input elements on page
+  // STEP 1: Find ALL input elements with PRIORITY (skip disabled)
   // ============================================================================
 
   function findAllInputElements() {
     const inputs = [];
     
-    // Regular inputs and textareas
-    document.querySelectorAll('input[type="text"], input:not([type]), textarea').forEach(el => {
+    // Helper to check if element is visible (don't skip disabled!)
+    function isVisibleInput(el) {
+      // DON'T skip disabled - we still want to check their container for other players' messages
+      if (window.getComputedStyle(el).display === 'none') return false;
+      if (window.getComputedStyle(el).visibility === 'hidden') return false;
+      
       const rect = el.getBoundingClientRect();
-      if (rect.width > 50 && rect.height > 10 && rect.top < window.innerHeight) {
-        inputs.push({ element: el, type: 'input' });
-      }
-    });
+      return rect.width > 40 && rect.height > 10 && rect.top < window.innerHeight * 2;
+    }
     
-    // Contenteditable elements (used by ChatGPT, Discord, etc.)
+    // Helper to get priority score (higher = better)
+    function getPriority(el, type) {
+      let priority = 0;
+      const placeholder = (el.placeholder || el.getAttribute('placeholder') || '').toLowerCase();
+      const className = (el.className || '').toLowerCase();
+      const ariaLabel = (el.getAttribute('aria-label') || '').toLowerCase();
+      
+      // Chat-related keywords boost priority
+      const chatKeywords = ['message', 'chat', 'send', 'type here', 'say something', 'write'];
+      if (chatKeywords.some(k => placeholder.includes(k) || className.includes(k) || ariaLabel.includes(k))) {
+        priority += 10;
+      }
+      
+      // Type-based priority
+      if (type === 'contenteditable') priority += 5;
+      else if (type === 'textarea') priority += 4;
+      else if (type === 'role-textbox') priority += 3;
+      else if (type === 'input-text') priority += 2;
+      else priority += 1;
+      
+      // Enabled inputs get slight boost but disabled still included
+      if (!el.disabled && !el.readOnly) priority += 1;
+      
+      return priority;
+    }
+
+    // PRIORITY 1: Contenteditable (Discord, ChatGPT, Slack, modern apps)
     document.querySelectorAll('[contenteditable="true"]').forEach(el => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 50 && rect.height > 15 && rect.top < window.innerHeight) {
-        inputs.push({ element: el, type: 'contenteditable' });
+      if (isVisibleInput(el)) {
+        const priority = getPriority(el, 'contenteditable');
+        inputs.push({ element: el, type: 'contenteditable', priority });
+        console.log("[SafePlayAI] 📝 [P" + priority + "] contenteditable:", el.className?.substring(0, 40));
       }
     });
     
-    console.log("[SafePlayAI] 📝 Found", inputs.length, "input elements");
+    // PRIORITY 2: Textarea
+    document.querySelectorAll('textarea').forEach(el => {
+      if (isVisibleInput(el)) {
+        const priority = getPriority(el, 'textarea');
+        inputs.push({ element: el, type: 'textarea', priority });
+        console.log("[SafePlayAI] 📝 [P" + priority + "] textarea:", el.placeholder?.substring(0, 30));
+      }
+    });
+    
+    // PRIORITY 3: Role textbox
+    document.querySelectorAll('[role="textbox"]').forEach(el => {
+      if (isVisibleInput(el) && !inputs.some(i => i.element === el)) {
+        const priority = getPriority(el, 'role-textbox');
+        inputs.push({ element: el, type: 'role-textbox', priority });
+        console.log("[SafePlayAI] 📝 [P" + priority + "] role=textbox:", el.className?.substring(0, 40));
+      }
+    });
+    
+    // PRIORITY 4: Text inputs with chat-related placeholder
+    document.querySelectorAll('input[type="text"], input:not([type])').forEach(el => {
+      if (isVisibleInput(el)) {
+        const priority = getPriority(el, 'input-text');
+        inputs.push({ element: el, type: 'input-text', priority });
+        console.log("[SafePlayAI] 📝 [P" + priority + "] input:", el.placeholder?.substring(0, 30), el.disabled ? "(disabled)" : "");
+      }
+    });
+    
+    // PRIORITY 5: Search inputs (sometimes used for chat)
+    document.querySelectorAll('input[type="search"]').forEach(el => {
+      if (isVisibleInput(el)) {
+        const priority = getPriority(el, 'input-search');
+        inputs.push({ element: el, type: 'input-search', priority });
+        console.log("[SafePlayAI] 📝 [P" + priority + "] search:", el.placeholder?.substring(0, 30));
+      }
+    });
+    
+    // Sort by priority (highest first)
+    inputs.sort((a, b) => b.priority - a.priority);
+    
+    console.log("[SafePlayAI] 📝 Total inputs found:", inputs.length, "(sorted by priority)");
     return inputs;
   }
 
   // ============================================================================
-  // STEP 2: For each input, find parent container with messages
+  // STEP 2: Find parent container for an input
   // ============================================================================
 
   function findChatContainerFromInput(inputEl) {
@@ -102,39 +166,41 @@
     let bestContainer = null;
     let maxScore = 0;
     
-    // Go up the DOM tree looking for a good chat container
-    for (let i = 0; i < 10 && parent; i++) {
+    for (let i = 0; i < 15 && parent; i++) {
       const rect = parent.getBoundingClientRect();
       
-      // Skip if too small
-      if (rect.width < 150 || rect.height < 100) {
+      if (rect.width < 100 || rect.height < 80) {
         parent = parent.parentElement;
         continue;
       }
       
-      // Score this container
       let score = 0;
       
-      // Has multiple child elements (messages)
+      // Child count (messages)
       const childCount = parent.children.length;
-      if (childCount >= 3) score += 3;
+      if (childCount >= 5) score += 4;
+      else if (childCount >= 3) score += 3;
       else if (childCount >= 2) score += 1;
       
-      // Has text content (messages)
+      // Text content
       const textLength = parent.textContent?.length || 0;
-      if (textLength > 50) score += 2;
-      if (textLength > 200) score += 2;
+      if (textLength > 100) score += 2;
+      if (textLength > 300) score += 2;
       
-      // Has chat-related class names
+      // Chat-related class names
       const className = (parent.className || '').toLowerCase();
-      if (className.includes('chat')) score += 5;
-      if (className.includes('message')) score += 5;
-      if (className.includes('conversation')) score += 5;
-      if (className.includes('thread')) score += 3;
-      if (className.includes('comment')) score += 3;
+      const id = (parent.id || '').toLowerCase();
       
-      // Reasonable size
-      if (rect.height > 200 && rect.height < window.innerHeight) score += 2;
+      if (className.includes('chat') || id.includes('chat')) score += 6;
+      if (className.includes('message') || id.includes('message')) score += 6;
+      if (className.includes('conversation')) score += 5;
+      if (className.includes('thread')) score += 4;
+      if (className.includes('comment')) score += 4;
+      if (className.includes('feed')) score += 3;
+      
+      // Size bonus
+      if (rect.height > 150 && rect.height < window.innerHeight) score += 2;
+      if (rect.width > 200) score += 1;
       
       if (score > maxScore) {
         maxScore = score;
@@ -144,65 +210,63 @@
       parent = parent.parentElement;
     }
     
-    return bestContainer;
+    return { container: bestContainer, score: maxScore };
   }
 
   // ============================================================================
   // STEP 3: Use AI to confirm if container is a chat area
   // ============================================================================
 
-  async function confirmChatWithAI(container) {
+  async function confirmChatWithAI(container, inputType) {
     if (!container) return false;
     
-    // Get container info
-    const className = (container.className || '').toString().substring(0, 100);
+    const className = (container.className || '').toString().substring(0, 120);
     const id = container.id || '';
     const childCount = container.children.length;
-    const textPreview = (container.textContent || '').substring(0, 300).replace(/\s+/g, ' ');
+    const textPreview = (container.textContent || '').substring(0, 400).replace(/\s+/g, ' ');
     
-    const prompt = `Is this a CHAT or MESSAGE area where users communicate?
+    const prompt = `Analyze this DOM container. Is it a CHAT/MESSAGE area where multiple users communicate?
 
-Container info:
+Container:
+- Tag: ${container.tagName}
 - Class: "${className}"
 - ID: "${id}"
 - Children: ${childCount}
-- Text preview: "${textPreview}"
+- Input type nearby: ${inputType}
+- Text preview: "${textPreview.substring(0, 250)}"
 
-Answer only YES or NO.`;
+Signs of chat: multiple messages, usernames, timestamps, send button nearby.
+Answer ONLY: YES or NO`;
 
     const response = await askAI(prompt, 5);
     
     if (response) {
       const isChat = response.toUpperCase().includes('YES');
-      console.log("[SafePlayAI] 🤖 AI confirms chat:", isChat);
       return isChat;
     }
     
-    // If AI fails, use heuristics
+    // Fallback heuristics
     const hasKeywords = className.includes('chat') || className.includes('message') || 
                         className.includes('conversation') || id.includes('chat');
-    return hasKeywords || childCount >= 3;
+    return hasKeywords || childCount >= 4;
   }
 
   // ============================================================================
-  // STEP 4: Check toxicity of a message
+  // STEP 4: Check toxicity
   // ============================================================================
 
   async function checkToxicity(text) {
     if (!text || text.length < 2 || text.length > 500) return false;
     
-    // Skip common UI text
-    const skipPatterns = ['send', 'type', 'enter', 'click', 'button', 'submit', 'cancel'];
-    const lowerText = text.toLowerCase();
+    const skipPatterns = ['send', 'type', 'enter', 'click', 'button', 'submit', 'cancel', 'search'];
+    const lowerText = text.toLowerCase().trim();
     if (skipPatterns.some(p => lowerText === p)) return false;
     
     console.log("[SafePlayAI] 🧪 Checking:", text.substring(0, 50));
 
-    const prompt = `Is this message toxic, offensive, or inappropriate for children? Answer YES or NO only.
-
+    const prompt = `Is this chat message toxic, offensive, hateful, or inappropriate for children? 
 Message: "${text.substring(0, 200)}"
-
-Answer:`;
+Answer ONLY: YES or NO`;
 
     const response = await askAI(prompt, 5);
     
@@ -212,22 +276,23 @@ Answer:`;
       return isToxic;
     }
     
-    // Fallback: local word check
-    const toxicWords = ['fuck', 'shit', 'bitch', 'ass', 'dick', 'cunt', 'nigger', 'fag', 'retard'];
+    // Fallback
+    const toxicWords = ['fuck', 'shit', 'bitch', 'ass', 'dick', 'cunt', 'nigger', 'fag', 'retard', 'whore'];
     return toxicWords.some(w => lowerText.includes(w));
   }
 
   // ============================================================================
-  // STEP 5: Add toxic badge to element
+  // STEP 5: Add toxic badge
   // ============================================================================
 
   function addToxicBadge(element) {
     if (!element) return;
     
-    // Check if this element or any parent already has a badge
-    let checkEl = element;
-    for (let i = 0; i < 5 && checkEl; i++) {
-      if (checkEl.querySelector?.('.safeplay-toxic')) return;
+    // Check if already has badge
+    if (element.querySelector('.safeplay-toxic')) return;
+    let checkEl = element.parentElement;
+    for (let i = 0; i < 3 && checkEl; i++) {
+      if (checkEl.querySelector('.safeplay-toxic')) return;
       checkEl = checkEl.parentElement;
     }
     
@@ -244,34 +309,26 @@ Answer:`;
       margin-left: 4px !important;
       display: inline !important;
       vertical-align: middle !important;
-      position: relative !important;
-      z-index: 9999 !important;
     `;
     
-    // Insert badge right after the text, inside the same element
     element.appendChild(badge);
-    console.log("[SafePlayAI] 🏷️ Added TOXIC badge to:", element.textContent?.substring(0, 30));
   }
 
   // ============================================================================
-  // STEP 6: Scan messages in a chat container
+  // STEP 6: Scan ALL messages in a container
   // ============================================================================
 
   async function scanContainer(container) {
     if (!container) return;
     
-    console.log("[SafePlayAI] 🔍 Scanning container for messages...");
-    
-    // Find all potential message elements - look for leaf/near-leaf elements
     const allElements = container.querySelectorAll('*');
     const messageElements = [];
     
     for (const el of allElements) {
-      // Skip certain elements
-      if (['SCRIPT', 'STYLE', 'INPUT', 'TEXTAREA', 'BUTTON', 'SVG', 'IMG'].includes(el.tagName)) continue;
+      if (['SCRIPT', 'STYLE', 'INPUT', 'TEXTAREA', 'BUTTON', 'SVG', 'IMG', 'NOSCRIPT'].includes(el.tagName)) continue;
       if (el.classList.contains('safeplay-toxic')) continue;
       
-      // Get the direct text content (text nodes only, not from children)
+      // Get direct text content only
       let directText = '';
       for (const node of el.childNodes) {
         if (node.nodeType === Node.TEXT_NODE) {
@@ -280,63 +337,52 @@ Answer:`;
       }
       directText = directText.trim();
       
-      // Only process elements that have direct text content
       if (directText && directText.length >= 2 && directText.length <= 500) {
-        const hasMinimalChildren = el.children.length <= 2;
-        const isMessageLike = hasMinimalChildren || directText.length > 3;
-        
-        if (isMessageLike) {
+        if (el.children.length <= 2 || directText.length > 3) {
           messageElements.push({ el, text: directText });
         }
       }
     }
     
-    console.log("[SafePlayAI] 📊 Found", messageElements.length, "message elements");
-    
-    let scanned = 0;
-    let toxic = 0;
+    let scanned = 0, toxic = 0;
     
     for (const { el, text } of messageElements) {
       const textKey = text.trim().toLowerCase();
       
-      // Check if element already has badge
       if (el.querySelector('.safeplay-toxic')) continue;
       
-      // If this text was already marked toxic, re-add badge (DOM re-rendered)
+      // Re-apply badge if already known toxic
       if (toxicTexts.has(textKey)) {
         addToxicBadge(el);
         toxic++;
         continue;
       }
       
-      // If we already checked this text with AI and it was safe, skip
       if (checkedTexts.has(textKey)) continue;
       
-      // New text - check with AI
       scanned++;
       checkedTexts.add(textKey);
       
       const isToxic = await checkToxicity(text);
       if (isToxic) {
         toxic++;
-        toxicTexts.add(textKey); // Remember this text is toxic
+        toxicTexts.add(textKey);
         addToxicBadge(el);
       }
     }
     
     if (scanned > 0 || toxic > 0) {
-      console.log("[SafePlayAI] ✅ Scanned", scanned, "new messages,", toxic, "toxic badges");
+      console.log("[SafePlayAI] ✅ Container scan:", scanned, "new,", toxic, "toxic");
     }
   }
 
   // ============================================================================
-  // MAIN: Find chat and start monitoring
+  // MAIN: Find ALL chat containers and monitor them
   // ============================================================================
 
-  async function findAndMonitorChats() {
-    console.log("[SafePlayAI] � SLooking for chat areas...");
+  async function findAllChatContainers() {
+    console.log("[SafePlayAI] � Finding ALL chat containers...");
     
-    // Step 1: Find all input elements
     const inputs = findAllInputElements();
     
     if (inputs.length === 0) {
@@ -344,54 +390,87 @@ Answer:`;
       return false;
     }
     
-    // Step 2: For each input, find potential chat container
-    const candidates = [];
-    for (const { element } of inputs) {
-      const container = findChatContainerFromInput(element);
-      if (container && !candidates.includes(container)) {
-        candidates.push(container);
+    // Find unique containers from all inputs
+    const candidateMap = new Map(); // container -> { score, inputType }
+    
+    for (const { element, type, priority } of inputs) {
+      const { container, score } = findChatContainerFromInput(element);
+      
+      if (container) {
+        const existing = candidateMap.get(container);
+        if (!existing || score > existing.score) {
+          candidateMap.set(container, { score, inputType: type, priority });
+        }
       }
     }
     
-    console.log("[SafePlayAI] 📦 Found", candidates.length, "potential chat containers");
+    console.log("[SafePlayAI] 📦 Unique candidate containers:", candidateMap.size);
     
-    if (candidates.length === 0) {
-      return false;
-    }
+    // Convert to array and sort by score
+    const candidates = Array.from(candidateMap.entries())
+      .map(([container, data]) => ({ container, ...data }))
+      .sort((a, b) => b.score - a.score);
     
-    // Step 3: Use AI to confirm which are chat areas
-    for (const container of candidates) {
-      const isChat = await confirmChatWithAI(container);
-      if (isChat && !chatContainers.includes(container)) {
-        chatContainers.push(container);
-        console.log("[SafePlayAI] ✅ Confirmed chat container");
-      }
-    }
+    // Show ALL possible chat containers found
+    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
+    console.log("[SafePlayAI] 📋 POSSIBLE CHAT CONTAINERS FOUND:");
+    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
+    candidates.forEach((c, i) => {
+      console.log("[SafePlayAI] #" + (i + 1) + " [Score: " + c.score + "] [From: " + c.inputType + "]");
+      console.log("   Tag:", c.container.tagName);
+      console.log("   Class:", c.container.className?.substring(0, 80) || "(none)");
+      console.log("   ID:", c.container.id || "(none)");
+      console.log("   Children:", c.container.children.length);
+      console.log("   Text preview:", c.container.textContent?.substring(0, 100).replace(/\s+/g, ' '));
+      console.log("   Element:", c.container);
+      console.log("[SafePlayAI] ---------------------------------------------------");
+    });
     
-    if (chatContainers.length === 0) {
-      // If AI didn't confirm any, use the best candidate
-      if (candidates.length > 0) {
-        chatContainers.push(candidates[0]);
-        console.log("[SafePlayAI] 📦 Using best candidate container");
+    // Use AI to confirm EACH candidate
+    console.log("[SafePlayAI] 🤖 Asking AI to confirm each container...");
+    for (const { container, score, inputType } of candidates) {
+      console.log("[SafePlayAI] 🤖 Checking:", container.tagName, "(score:", score + ")");
+      
+      const isChat = await confirmChatWithAI(container, inputType);
+      
+      if (isChat) {
+        if (!chatContainers.includes(container)) {
+          chatContainers.push(container);
+          console.log("[SafePlayAI] ✅ AI CONFIRMED as CHAT #" + chatContainers.length);
+        }
       } else {
-        return false;
+        console.log("[SafePlayAI] ❌ AI says NOT a chat");
       }
     }
     
-    return true;
+    // If AI didn't confirm any, use best candidate
+    if (chatContainers.length === 0 && candidates.length > 0) {
+      chatContainers.push(candidates[0].container);
+      console.log("[SafePlayAI] 📦 Using best candidate as fallback (AI didn't confirm any)");
+    }
+    
+    // Final summary
+    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
+    console.log("[SafePlayAI] 🎯 FINAL CONFIRMED CHAT CONTAINERS:", chatContainers.length);
+    chatContainers.forEach((c, i) => {
+      console.log("[SafePlayAI] Chat #" + (i + 1) + ":", c.tagName, c.className?.substring(0, 50));
+    });
+    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
+    
+    return chatContainers.length > 0;
   }
 
   async function startMonitoring() {
-    // Initial scan of all chat containers
+    // Initial scan of ALL containers
+    console.log("[SafePlayAI] 🔍 Initial scan of", chatContainers.length, "container(s)...");
     for (const container of chatContainers) {
       await scanContainer(container);
     }
     
-    // Watch for new messages
+    // Watch for changes
     if (observer) observer.disconnect();
     
     observer = new MutationObserver(() => {
-      // Debounce scans
       clearTimeout(window._safeplayTimeout);
       window._safeplayTimeout = setTimeout(async () => {
         for (const container of chatContainers) {
@@ -400,19 +479,18 @@ Answer:`;
       }, 500);
     });
     
-    // Observe all chat containers
     for (const container of chatContainers) {
       observer.observe(container, { childList: true, subtree: true, characterData: true });
     }
     
-    // Also periodic scan every 5 seconds
+    // Periodic scan
     setInterval(async () => {
       for (const container of chatContainers) {
         await scanContainer(container);
       }
     }, 5000);
     
-    console.log("[SafePlayAI] 👁️ Monitoring", chatContainers.length, "chat area(s)");
+    console.log("[SafePlayAI] 👁️ Monitoring", chatContainers.length, "chat container(s)");
   }
 
   // ============================================================================
@@ -422,9 +500,9 @@ Answer:`;
   async function initialize() {
     if (isInitialized) return;
     
-    console.log("[SafePlayAI] 🔄 Initializing (attempt", retryCount + 1, ")...");
+    console.log("[SafePlayAI] 🔄 Initializing (attempt", retryCount + 1 + ")...");
     
-    const found = await findAndMonitorChats();
+    const found = await findAllChatContainers();
     
     if (!found) {
       retryCount++;
@@ -432,15 +510,14 @@ Answer:`;
         console.log("[SafePlayAI] ⏳ No chat found, retrying in 5s...");
         setTimeout(initialize, 5000);
         return;
-      } else {
-        console.log("[SafePlayAI] ❌ Max retries reached, giving up");
-        return;
       }
+      console.log("[SafePlayAI] ❌ Max retries reached");
+      return;
     }
     
     isInitialized = true;
     await startMonitoring();
-    console.log("[SafePlayAI] ✅ Ready! Monitoring for toxic messages.");
+    console.log("[SafePlayAI] ✅ Ready! Monitoring", chatContainers.length, "chat area(s)");
   }
 
   // ============================================================================
@@ -448,59 +525,55 @@ Answer:`;
   // ============================================================================
 
   window.SafePlayAI = {
-    // Manual test toxicity
     test: async (text) => {
       const result = await checkToxicity(text);
       console.log(`"${text}" → ${result ? '⚠️ TOXIC' : '✅ Safe'}`);
       return result;
     },
     
-    // Force scan
     scan: async () => {
-      for (const container of chatContainers) {
-        await scanContainer(container);
-      }
+      for (const c of chatContainers) await scanContainer(c);
     },
     
-    // Show status
     status: () => {
       console.log("Initialized:", isInitialized);
       console.log("Chat containers:", chatContainers.length);
-      console.log("Toxic texts:", toxicTexts.size);
-      console.log("Checked texts:", checkedTexts.size);
-      return { isInitialized, containers: chatContainers.length, toxic: toxicTexts.size };
+      console.log("Toxic texts:", [...toxicTexts]);
+      console.log("Checked:", checkedTexts.size);
+      chatContainers.forEach((c, i) => {
+        console.log("Container " + (i+1) + ":", c.tagName, c.className?.substring(0, 50));
+        console.log("  Element:", c);
+      });
     },
     
-    // Reset and reinitialize
     reset: () => {
       isInitialized = false;
       chatContainers = [];
       toxicTexts = new Set();
       checkedTexts = new Set();
-      processedMessages = new WeakSet();
       retryCount = 0;
       if (observer) observer.disconnect();
       document.querySelectorAll('.safeplay-toxic').forEach(el => el.remove());
-      console.log("[SafePlayAI] 🔄 Reset complete, reinitializing...");
+      console.log("[SafePlayAI] 🔄 Reset");
       setTimeout(initialize, 1000);
     },
     
-    // Find chats again
     find: async () => {
       chatContainers = [];
-      const found = await findAndMonitorChats();
-      console.log("Found:", found, "Containers:", chatContainers.length);
+      await findAllChatContainers();
       return chatContainers;
-    }
+    },
+    
+    containers: () => chatContainers
   };
 
   // ============================================================================
   // START
   // ============================================================================
 
-  console.log("[SafePlayAI] ⏳ Waiting 3s for page to load...");
+  console.log("[SafePlayAI] ⏳ Waiting 3s for page load...");
   setTimeout(initialize, 3000);
   
-  console.log("[SafePlayAI] 💡 Debug: SafePlayAI.test('text'), SafePlayAI.scan(), SafePlayAI.status(), SafePlayAI.reset()");
+  console.log("[SafePlayAI] 💡 Commands: SafePlayAI.status(), SafePlayAI.scan(), SafePlayAI.reset()");
 
 })();
