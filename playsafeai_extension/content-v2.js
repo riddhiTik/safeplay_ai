@@ -534,34 +534,80 @@ IMPORTANT: Look at the "class" and "id" fields carefully. Return the exact class
   }
 
   // ============================================================================
-  // CHECK TOXICITY
+  // CHECK TOXICITY - BATCH MODE (send multiple messages in one AI call)
   // ============================================================================
 
+  // Check multiple messages at once - returns array of {text, isToxic}
+  async function checkToxicityBatch(messages) {
+    if (!messages || messages.length === 0) return [];
+    
+    console.log("[SafePlayAI] 🧪 Batch checking", messages.length, "messages for toxicity...");
+    
+    // Create numbered list of messages for AI
+    const messageList = messages.map((msg, i) => `${i + 1}. "${msg.text.substring(0, 150)}"`).join('\n');
+    
+    const prompt = `Check each message for toxicity (offensive, inappropriate, hateful content).
+
+MESSAGES:
+${messageList}
+
+For EACH message, respond with the number and YES (toxic) or NO (safe).
+Format your response EXACTLY like this:
+1: YES
+2: NO
+3: YES
+(one line per message)`;
+
+    const response = await askAI(prompt, messages.length * 10);
+    
+    // Parse AI response
+    const results = messages.map(msg => ({ ...msg, isToxic: false }));
+    
+    if (response) {
+      console.log("[SafePlayAI] 🤖 Batch toxicity response:", response);
+      
+      // Parse each line like "1: YES" or "2: NO"
+      const lines = response.split('\n');
+      for (const line of lines) {
+        const match = line.match(/(\d+)\s*[:\-\.]\s*(YES|NO)/i);
+        if (match) {
+          const index = parseInt(match[1]) - 1;
+          const isToxic = match[2].toUpperCase() === 'YES';
+          if (index >= 0 && index < results.length) {
+            results[index].isToxic = isToxic;
+            if (isToxic) {
+              console.log("[SafePlayAI] ⚠️ TOXIC #" + (index + 1) + ":", results[index].text.substring(0, 40));
+            }
+          }
+        }
+      }
+    } else {
+      // Fallback: local check for each message
+      console.log("[SafePlayAI] ⚠️ AI failed, using local fallback");
+      const toxicWords = ['fuck', 'shit', 'bitch', 'cunt', 'dick', 'nigger', 'fag', 'retard'];
+      for (const result of results) {
+        result.isToxic = toxicWords.some(w => result.text.toLowerCase().includes(w));
+        if (result.isToxic) {
+          console.log("[SafePlayAI] ⚠️ TOXIC (local):", result.text.substring(0, 40));
+        }
+      }
+    }
+    
+    const toxicCount = results.filter(r => r.isToxic).length;
+    console.log("[SafePlayAI] 🧪 Batch result:", toxicCount, "toxic out of", messages.length);
+    
+    return results;
+  }
+
+  // Single message check (fallback)
   async function checkToxicity(text) {
     if (!text || text.length < 2 || text.length > 500) return false;
     
     const skipWords = ['send', 'type', 'enter', 'click', 'button', 'submit'];
     if (skipWords.includes(text.toLowerCase().trim())) return false;
     
-    console.log("[SafePlayAI] 🧪 Checking toxicity:", text.substring(0, 40));
-
-    const prompt = `Is this message toxic, offensive, or inappropriate? Answer YES or NO only.
-Message: "${text.substring(0, 200)}"
-Answer:`;
-
-    const response = await askAI(prompt, 5);
-    
-    if (response) {
-      const isToxic = response.toUpperCase().trim().startsWith('YES');
-      if (isToxic) console.log("[SafePlayAI] ⚠️ TOXIC DETECTED:", text.substring(0, 40));
-      return isToxic;
-    }
-    
-    // Fallback local check
-    const toxicWords = ['fuck', 'shit', 'bitch', 'cunt', 'dick', 'nigger', 'fag', 'retard'];
-    const isToxic = toxicWords.some(w => text.toLowerCase().includes(w));
-    if (isToxic) console.log("[SafePlayAI] ⚠️ TOXIC (local):", text.substring(0, 40));
-    return isToxic;
+    const results = await checkToxicityBatch([{ text, element: null }]);
+    return results[0]?.isToxic || false;
   }
 
   // ============================================================================
@@ -591,14 +637,17 @@ Answer:`;
   }
 
   // ============================================================================
-  // SCAN MESSAGES IN CONTAINER
+  // SCAN MESSAGES IN CONTAINER - Collect messages only (no AI call)
   // ============================================================================
 
-  async function scanMessages(container) {
-    if (!container || !document.body.contains(container)) return;
+  function collectMessagesFromContainer(container) {
+    if (!container || !document.body.contains(container)) return [];
+    
+    console.log("[SafePlayAI] 📖 Collecting from:", container.tagName, container.className?.substring(0, 40));
     
     const allElements = container.querySelectorAll('*');
-    let scanned = 0, toxic = 0;
+    const newMessages = [];
+    let reapplied = 0;
     
     for (const el of allElements) {
       if (['SCRIPT', 'STYLE', 'INPUT', 'TEXTAREA', 'BUTTON', 'SVG', 'IMG'].includes(el.tagName)) continue;
@@ -617,31 +666,85 @@ Answer:`;
       if (!text || text.length < 2 || text.length > 500) continue;
       if (el.children.length > 3) continue;
       
+      // Skip common UI text
+      const skipWords = ['send', 'type', 'enter', 'click', 'button', 'submit', 'cancel', 'ok', 'close'];
+      if (skipWords.includes(text.toLowerCase().trim())) continue;
+      
       const textKey = text.toLowerCase();
       
       // Re-apply badge if known toxic
       if (toxicTexts.has(textKey)) {
         addToxicBadge(el);
-        toxic++;
+        reapplied++;
         continue;
       }
       
-      // Skip if already checked
+      // Skip if already checked (and was safe)
       if (checkedTexts.has(textKey)) continue;
-      checkedTexts.add(textKey);
       
-      scanned++;
-      const isToxic = await checkToxicity(text);
-      if (isToxic) {
-        toxic++;
-        toxicTexts.add(textKey);
-        addToxicBadge(el);
+      // Add to list for AI check
+      newMessages.push({ text, element: el, textKey });
+    }
+    
+    if (reapplied > 0) {
+      console.log("[SafePlayAI]   ↳ Reapplied", reapplied, "badges");
+    }
+    
+    return newMessages;
+  }
+
+  // Scan ALL containers - PARALLEL collection, SINGLE batch AI call
+  async function scanAllContainers() {
+    if (chatContainers.length === 0) {
+      console.log("[SafePlayAI] ❌ No chat containers to scan");
+      return;
+    }
+    
+    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
+    console.log("[SafePlayAI] 🔍 SCANNING ALL", chatContainers.length, "CHAT CONTAINER(S) IN PARALLEL");
+    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
+    
+    // STEP 1: Collect messages from ALL containers in parallel (no AI calls yet)
+    const allNewMessages = [];
+    
+    for (let i = 0; i < chatContainers.length; i++) {
+      const container = chatContainers[i];
+      console.log("[SafePlayAI] 📦 Container", (i + 1) + "/" + chatContainers.length);
+      const messages = collectMessagesFromContainer(container);
+      allNewMessages.push(...messages);
+    }
+    
+    console.log("[SafePlayAI] 📊 Total new messages from all containers:", allNewMessages.length);
+    
+    // STEP 2: Send ALL messages to AI in ONE batch (or batches of 20)
+    if (allNewMessages.length > 0) {
+      const batchSize = 20;
+      const totalBatches = Math.ceil(allNewMessages.length / batchSize);
+      
+      for (let i = 0; i < allNewMessages.length; i += batchSize) {
+        const batch = allNewMessages.slice(i, i + batchSize);
+        const batchNum = Math.floor(i / batchSize) + 1;
+        
+        console.log("[SafePlayAI] 🧪 AI Batch", batchNum + "/" + totalBatches, "(" + batch.length + " messages)");
+        
+        const results = await checkToxicityBatch(batch);
+        
+        // Apply results immediately
+        for (const result of results) {
+          checkedTexts.add(result.textKey);
+          
+          if (result.isToxic) {
+            toxicTexts.add(result.textKey);
+            addToxicBadge(result.element);
+          }
+        }
       }
     }
     
-    if (scanned > 0 || toxic > 0) {
-      console.log("[SafePlayAI] ✅ Scanned:", scanned, "new messages,", toxic, "toxic");
-    }
+    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
+    console.log("[SafePlayAI] ✅ Finished scanning all containers");
+    console.log("[SafePlayAI] 📊 Total toxic texts found:", toxicTexts.size);
+    console.log("[SafePlayAI] ═══════════════════════════════════════════════════");
   }
 
   // ============================================================================
@@ -700,14 +803,7 @@ Answer:`;
     }
     
     // Scan all containers
-    if (chatContainers.length > 0) {
-      console.log("[SafePlayAI] 🔍 Scanning", chatContainers.length, "container(s)...");
-      for (const container of chatContainers) {
-        await scanMessages(container);
-      }
-    } else {
-      console.log("[SafePlayAI] ❌ No chat containers to scan");
-    }
+    await scanAllContainers();
     
     console.log("[SafePlayAI] ───────────────────────────────────────────────────");
     isScanning = false;
