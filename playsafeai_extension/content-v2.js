@@ -24,7 +24,9 @@
   let lastURL = '';
   let isScanning = false;
   let currentScanAbortController = null;  // For cancelling ongoing scans
-  const SCAN_INTERVAL = 10000;  // 10 seconds
+  let pagesScanned = 0;
+  let incidentsToday = 0;
+  const SCAN_INTERVAL = 2000;  // 2 seconds for rapid detection
 
   // ============================================================================
   // AI API
@@ -418,10 +420,131 @@ Answer with numbers only, no explanation.`;
   }
 
   // ============================================================================
+  // TEXT NORMALIZATION - Handle typos, leet speak, abbreviations
+  // ============================================================================
+
+  // Expand common abbreviations and short forms
+  function expandAbbreviations(text) {
+    const abbreviations = {
+      'kys': 'kill yourself',
+      'stfu': 'shut the fuck up',
+      'gtfo': 'get the fuck out',
+      'wtf': 'what the fuck',
+      'omfg': 'oh my fucking god',
+      'fml': 'fuck my life',
+      'idgaf': "i don't give a fuck",
+      'lmfao': 'laughing my fucking ass off'
+    };
+    
+    let normalized = text.toLowerCase();
+    for (const [abbr, full] of Object.entries(abbreviations)) {
+      // Replace abbreviation with full form (word boundaries)
+      const regex = new RegExp(`\\b${abbr}\\b`, 'gi');
+      normalized = normalized.replace(regex, full);
+    }
+    return normalized;
+  }
+
+  // Normalize text - handle typos, leet speak, repeated characters
+  function normalizeText(text) {
+    if (!text) return '';
+    
+    let normalized = text.toLowerCase();
+    
+    // Expand abbreviations first
+    normalized = expandAbbreviations(normalized);
+    
+    // Handle leet speak (numbers to letters)
+    const leetMap = {
+      '0': 'o',
+      '1': 'i',
+      '3': 'e',
+      '4': 'a',
+      '5': 's',
+      '7': 't',
+      '@': 'a',
+      '!': 'i',
+      '$': 's'
+    };
+    
+    for (const [leet, letter] of Object.entries(leetMap)) {
+      normalized = normalized.replace(new RegExp(leet, 'g'), letter);
+    }
+    
+    // Remove excessive repeated characters (e.g., "fuuuuck" -> "fuck")
+    normalized = normalized.replace(/(.)\1{2,}/g, '$1$1');
+    
+    // Remove special characters used to bypass filters (keep spaces)
+    normalized = normalized.replace(/[^\w\s]/g, '');
+    
+    return normalized.trim();
+  }
+
+  // Check if text contains toxic words (with typo tolerance)
+  function containsToxicWords(text, normalizedText = null) {
+    const toxicWords = [
+      'fuck', 'fucking', 'fucked', 'fucker', 'motherfucker', 'motherfucking',
+      'shit', 'shitting', 'shitty', 'bullshit',
+      'bitch', 'bitches', 'bitching',
+      'cunt', 'cunts',
+      'dick', 'dicks', 'dickhead',
+      'pussy', 'pussies',
+      'whore', 'whores',
+      'slut', 'sluts',
+      'nigger', 'niggers', 'nigga', 'niggas',
+      'fag', 'fags', 'faggot', 'faggots',
+      'retard', 'retarded', 'retards',
+      'asshole', 'assholes', 'bastard', 'bastards',
+      'damn', 'hell', 'damned',
+      'kill yourself', 'kill urself', 'kys',
+      'go die', 'you suck', 'youre trash', "you're trash",
+      'hate you', 'i hate', 'stupid', 'idiot', 'idiots', 'dumb',
+      'worthless', 'useless', 'pathetic', 'loser', 'losers',
+      'shut up', 'stfu', 'get out', 'gtfo',
+      'what the fuck', 'wtf', 'what the hell',
+      'how old are you', 'where do you live', 'whats your address',
+      'can we meet', 'send me your', 'give me your number'
+    ];
+    
+    const checkText = normalizedText || normalizeText(text);
+    
+    // Check for exact matches
+    for (const word of toxicWords) {
+      if (checkText.includes(word)) {
+        return true;
+      }
+    }
+    
+    // Check for word variations with typos (fuzzy matching)
+    const fuzzyPatterns = [
+      /f+u+c+k+/i,  // f*ck, fuuck, etc.
+      /m+o+t+h+e+r+f+u+c+k+/i, // motherf*cker variations
+      /s+h+i+t+/i,  // sh*t, shiit, etc.
+      /b+i+t+c+h+/i, // bi*ch, biitch, etc.
+      /d+i+c+k+/i,  // di*ck, diick, etc.
+      /p+u+s+s+y+/i, // pu*ssy, puussy, etc.
+      /n+i+g+(e|a)+r+/i, // n*gger variations
+      /r+e+t+a+r+d+/i, // ret*rd variations
+      /k+i+l+l+\s+(y+o+u+r+s+e+l+f|u+r+s+e+l+f)/i, // kill yourself variations
+      /w+h+a+t+\s+t+h+e+\s+f+u+c+k/i, // what the f*ck variations
+      /w+t+f/i, // wtf
+    ];
+    
+    for (const pattern of fuzzyPatterns) {
+      if (pattern.test(text) || pattern.test(checkText)) {
+        return true;
+      }
+    }
+    
+    return false;
+  }
+
+  // ============================================================================
   // CHECK TOXICITY - BATCH MODE (send multiple messages in one AI call)
   // ============================================================================
 
   // Check multiple messages at once - returns array of {text, isToxic}
+  // OPTIMIZED: Fast local check first, then AI for edge cases
   async function checkToxicityBatch(messages, abortSignal = null) {
     if (!messages || messages.length === 0) return [];
     
@@ -431,12 +554,39 @@ Answer with numbers only, no explanation.`;
       return [];
     }
     
-    console.log("[SafePlayAI] 🧪 Batch checking", messages.length, "messages for toxicity...");
+    // FAST PATH: Pre-check all messages locally first (much faster than AI)
+    const results = messages.map(msg => {
+      const normalized = normalizeText(msg.text);
+      const isToxic = containsToxicWords(msg.text, normalized);
+      return { ...msg, isToxic };
+    });
     
-    // Create numbered list of messages for AI
-    const messageList = messages.map((msg, i) => `${i + 1}. "${msg.text.substring(0, 150)}"`).join('\n');
+    // Count how many were detected locally
+    const localToxicCount = results.filter(r => r.isToxic).length;
+    if (localToxicCount > 0) {
+      console.log(`[SafePlayAI] ⚡ FAST DETECTION: Found ${localToxicCount} toxic items locally (skipping AI for these)`);
+    }
+    
+    // Only use AI for messages that passed local check (to catch edge cases)
+    const needsAICheck = results.filter(r => !r.isToxic);
+    
+    if (needsAICheck.length === 0) {
+      // All detected locally - return immediately (FAST PATH)
+      return results;
+    }
+    
+    console.log(`[SafePlayAI] 🧪 AI checking ${needsAICheck.length} messages (${messages.length - needsAICheck.length} already detected locally)...`);
+    
+    // Create numbered list of messages for AI (only for messages that need checking)
+    const messageList = needsAICheck.map((msg, i) => `${i + 1}. "${msg.text.substring(0, 150)}"`).join('\n');
     
     const prompt = `Check each message for toxicity (offensive, inappropriate, hateful content).
+    
+IMPORTANT: Also check for:
+- Typos and misspellings (e.g., "f*ck", "sh*t", "bi*ch")
+- Abbreviations (e.g., "kys" = kill yourself, "stfu" = shut the fuck up)
+- Leet speak (e.g., "f0ck", "sh1t")
+- Repeated characters (e.g., "fuuuuck", "shiiit")
 
 MESSAGES:
 ${messageList}
@@ -448,19 +598,17 @@ Format your response EXACTLY like this:
 3: YES
 (one line per message)`;
 
-    const response = await askAI(prompt, messages.length * 10);
+    const response = await askAI(prompt, needsAICheck.length * 10);
     
     // Check if cancelled after AI call
     if (abortSignal?.aborted) {
       console.log("[SafePlayAI] ⏹️ Batch cancelled after AI call (page changed)");
-      return [];
+      return results; // Return what we have so far
     }
     
-    // Parse AI response
-    const results = messages.map(msg => ({ ...msg, isToxic: false }));
-    
+    // Update results with AI findings
     if (response) {
-      console.log("[SafePlayAI] 🤖 Batch toxicity response:", response);
+      console.log("[SafePlayAI] 🤖 AI response received");
       
       // Parse each line like "1: YES" or "2: NO"
       const lines = response.split('\n');
@@ -469,25 +617,20 @@ Format your response EXACTLY like this:
         if (match) {
           const index = parseInt(match[1]) - 1;
           const isToxic = match[2].toUpperCase() === 'YES';
-          if (index >= 0 && index < results.length) {
-            results[index].isToxic = isToxic;
-            if (isToxic) {
-              console.log("[SafePlayAI] ⚠️ TOXIC #" + (index + 1) + ":", results[index].text.substring(0, 40));
+          if (index >= 0 && index < needsAICheck.length) {
+            // Find the corresponding result in the full results array
+            const originalIndex = messages.findIndex(m => m.textKey === needsAICheck[index].textKey);
+            if (originalIndex >= 0) {
+              results[originalIndex].isToxic = isToxic;
+              if (isToxic) {
+                console.log("[SafePlayAI] ⚠️ TOXIC (AI):", results[originalIndex].text.substring(0, 40));
+              }
             }
           }
         }
       }
-    } else {
-      // Fallback: local check for each message
-      console.log("[SafePlayAI] ⚠️ AI failed, using local fallback");
-      const toxicWords = ['fuck', 'shit', 'bitch', 'cunt', 'dick', 'nigger', 'fag', 'retard'];
-      for (const result of results) {
-        result.isToxic = toxicWords.some(w => result.text.toLowerCase().includes(w));
-        if (result.isToxic) {
-          console.log("[SafePlayAI] ⚠️ TOXIC (local):", result.text.substring(0, 40));
-        }
-      }
     }
+    // If AI fails, we already have local results, so no fallback needed
     
     const toxicCount = results.filter(r => r.isToxic).length;
     console.log("[SafePlayAI] 🧪 Batch result:", toxicCount, "toxic out of", messages.length);
@@ -502,6 +645,13 @@ Format your response EXACTLY like this:
     const skipWords = ['send', 'type', 'enter', 'click', 'button', 'submit'];
     if (skipWords.includes(text.toLowerCase().trim())) return false;
     
+    // Quick local check first (with typo tolerance)
+    const normalized = normalizeText(text);
+    if (containsToxicWords(text, normalized)) {
+      return true; // Fast path - detected locally
+    }
+    
+    // If local check passes, use AI for edge cases
     const results = await checkToxicityBatch([{ text, element: null }]);
     return results[0]?.isToxic || false;
   }
@@ -512,6 +662,10 @@ Format your response EXACTLY like this:
 
   function reportToxicMessage(result) {
     try {
+      // Increment incidents counter
+      incidentsToday++;
+      updateStats();
+      
       // Detect game/site from URL
       let gameName = 'Web Page';
       const url = window.location.href.toLowerCase();
@@ -524,6 +678,7 @@ Format your response EXACTLY like this:
       else if (url.includes('search.brave.com')) gameName = 'Brave Search';
       else if (url.includes('google.com/search')) gameName = 'Google Search';
       else if (url.includes('bing.com/search')) gameName = 'Bing Search';
+      else if (url.includes('wiktionary.org')) gameName = 'Wiktionary';
       else {
         // Use hostname as game name
         gameName = hostname.replace('www.', '').split('.')[0] || 'Web Page';
@@ -648,6 +803,27 @@ Format your response EXACTLY like this:
     return newMessages;
   }
 
+  // Update stats and send to popup
+  function updateStats() {
+    // Save to storage
+    chrome.storage.local.set({
+      safeplayai_stats: {
+        pagesScanned: pagesScanned,
+        incidentsToday: incidentsToday
+      }
+    });
+    
+    // Send to popup
+    chrome.runtime.sendMessage({
+      type: 'UPDATE_STATS',
+      data: {
+        pagesScanned: pagesScanned,
+        incidentsToday: incidentsToday,
+        isGamePage: true
+      }
+    }).catch(e => console.error('[SafePlayAI] Error updating stats:', e));
+  }
+
   // Scan page text content for toxic words - GENERIC PAGE SCANNER
   async function scanPageText(abortSignal = null) {
     try {
@@ -659,77 +835,61 @@ Format your response EXACTLY like this:
       
       console.log("[SafePlayAI] 🔍 Scanning entire page for toxic content...");
       
-      // Use TreeWalker to efficiently traverse all text nodes
-      const walker = document.createTreeWalker(
-        document.body,
-        NodeFilter.SHOW_TEXT,
-        {
-          acceptNode: function(node) {
-            // Skip if parent is script, style, or hidden
-            const parent = node.parentElement;
-            if (!parent) return NodeFilter.FILTER_REJECT;
-            if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'META', 'LINK'].includes(parent.tagName)) {
-              return NodeFilter.FILTER_REJECT;
-            }
-            // Skip if already flagged
-            if (parent.querySelector('.safeplay-toxic')) {
-              return NodeFilter.FILTER_REJECT;
-            }
-            return NodeFilter.FILTER_ACCEPT;
-          }
-        }
-      );
+      // Increment pages scanned
+      pagesScanned++;
+      updateStats();
       
+      // FAST: Use querySelectorAll for visible text elements (much faster than TreeWalker)
+      // Get all elements that might contain text
+      const allElements = document.querySelectorAll('p, div, span, h1, h2, h3, h4, h5, h6, li, td, th, label, a, button, strong, em, b, i');
       const textElements = [];
       const processedTexts = new Set();
-      let node;
+      const skipWordsSet = new Set(['send', 'type', 'enter', 'click', 'button', 'submit', 'cancel', 'ok', 'close', 'search', 'menu', 'home', 'about', 'loading', 'please wait']);
       
-      while (node = walker.nextNode()) {
-        const text = node.textContent.trim();
+      // Fast iteration with early exits
+      for (const el of allElements) {
+        // Quick skip checks
+        if (el.classList.contains('safeplay-toxic')) continue;
+        if (el.querySelector('.safeplay-toxic')) continue;
+        if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'META', 'LINK'].includes(el.tagName)) continue;
         
-        // Filter reasonable text lengths
+        // Get direct text (faster than textContent for large elements)
+        let text = '';
+        for (const node of el.childNodes) {
+          if (node.nodeType === Node.TEXT_NODE) {
+            text += node.textContent;
+          }
+        }
+        text = text.trim();
+        
+        // Fast length check
         if (text.length < 3 || text.length > 500) continue;
         
-        // Skip common UI text
-        const skipWords = ['send', 'type', 'enter', 'click', 'button', 'submit', 'cancel', 'ok', 'close', 'search', 'menu', 'home', 'about'];
-        if (skipWords.includes(text.toLowerCase())) continue;
+        // Fast skip word check
+        const lowerText = text.toLowerCase();
+        if (skipWordsSet.has(lowerText)) continue;
         
-        const textKey = text.toLowerCase();
+        // Skip if already processed
+        if (processedTexts.has(lowerText) || checkedTexts.has(lowerText)) continue;
         
-        // Skip if already processed or checked
-        if (processedTexts.has(textKey) || checkedTexts.has(textKey)) continue;
-        
-        // Get the best parent element to flag
-        let elementToFlag = node.parentElement;
-        
-        // Prefer smaller, more specific elements
-        while (elementToFlag && elementToFlag.children.length === 1) {
-          elementToFlag = elementToFlag.children[0];
-        }
-        
-        // Make sure we have a valid element
-        if (!elementToFlag || elementToFlag === document.body) {
-          elementToFlag = node.parentElement;
-        }
-        
-        processedTexts.add(textKey);
+        processedTexts.add(lowerText);
         textElements.push({ 
           text: text, 
-          element: elementToFlag, 
-          textKey: textKey 
+          element: el, 
+          textKey: lowerText 
         });
       }
       
       console.log(`[SafePlayAI] 📊 Found ${textElements.length} text elements to check`);
       
-      // Check for toxic content in batches with PARALLELISM
+      // Check for toxic content in batches with PARALLELISM - OPTIMIZED FOR SPEED
       if (textElements.length > 0) {
-        const batchSize = 1000; // Increased batch size for better performance
-        const maxParallelBatches = 5; // Process up to 5 batches concurrently
+        const batchSize = 1000; // Large batches for efficiency
+        const maxParallelBatches = 10; // INCREASED to 10 parallel batches for faster processing
         let toxicCount = 0;
         const totalBatches = Math.ceil(textElements.length / batchSize);
         
-        console.log(`[SafePlayAI] 🚀 Processing ${totalBatches} batches (${maxParallelBatches} parallel, ${batchSize} items per batch)`);
+        console.log(`[SafePlayAI] 🚀 RAPID SCAN: Processing ${totalBatches} batches (${maxParallelBatches} parallel, ${batchSize} items per batch)`);
         
         // Process batches in parallel chunks
         for (let i = 0; i < textElements.length; i += batchSize * maxParallelBatches) {
@@ -757,8 +917,8 @@ Format your response EXACTLY like this:
           // Process all batches in this chunk in parallel
           const batchPromises = parallelBatches.map(({ batch, batchNum }) => {
             console.log(`[SafePlayAI] 🧪 Starting batch ${batchNum}/${totalBatches} (${batch.length} items)`);
-            return checkToxicityBatch(batch, abortSignal).then(results => ({
-              results,
+            return checkToxicityBatch(batch, abortSignal).then(batchResults => ({
+              results: batchResults,
               batchNum
             })).catch(err => {
               if (abortSignal?.aborted) {
@@ -788,15 +948,18 @@ Format your response EXACTLY like this:
           }
           
           // Process results from all parallel batches
-          for (const { results, batchNum } of batchResults) {
+          for (const batchResult of batchResults) {
             if (abortSignal?.aborted) break; // Stop if cancelled
             
-            for (const result of results) {
+            const batchResultsArray = batchResult.results || [];
+            const batchNum = batchResult.batchNum;
+            
+            for (const result of batchResultsArray) {
               if (result.isToxic && !checkedTexts.has(result.textKey)) {
                 checkedTexts.add(result.textKey);
                 toxicTexts.add(result.textKey);
                 addToxicBadge(result.element);
-                reportToxicMessage(result);
+                reportToxicMessage(result); // This already increments incidentsToday
                 toxicCount++;
               }
             }
@@ -857,13 +1020,13 @@ Format your response EXACTLY like this:
     
     console.log("[SafePlayAI] 📊 Total new messages from all containers:", allNewMessages.length);
     
-    // STEP 2: Send ALL messages to AI in parallel batches of 1000
+    // STEP 2: Send ALL messages to AI in parallel batches of 1000 - OPTIMIZED FOR SPEED
     if (allNewMessages.length > 0) {
-      const batchSize = 1000; // Increased batch size
-        const maxParallelBatches = 5; // Process up to 5 batches concurrently
-      const totalBatches = Math.ceil(allNewMessages.length / batchSize);
-      
-      console.log(`[SafePlayAI] 🚀 Processing ${totalBatches} chat message batches (${maxParallelBatches} parallel, ${batchSize} items per batch)`);
+      const batchSize = 1000; // Large batches for efficiency
+        const maxParallelBatches = 10; // INCREASED to 10 parallel batches for faster processing
+        const totalBatches = Math.ceil(allNewMessages.length / batchSize);
+        
+        console.log(`[SafePlayAI] 🚀 RAPID SCAN: Processing ${totalBatches} chat message batches (${maxParallelBatches} parallel, ${batchSize} items per batch)`);
       
       // Process batches in parallel chunks
       for (let i = 0; i < allNewMessages.length; i += batchSize * maxParallelBatches) {
@@ -890,8 +1053,8 @@ Format your response EXACTLY like this:
         // Process all batches in this chunk in parallel
         const batchPromises = parallelBatches.map(({ batch, batchNum }) => {
           console.log(`[SafePlayAI] 🧪 AI Batch ${batchNum}/${totalBatches} (${batch.length} messages)`);
-          return checkToxicityBatch(batch, abortSignal).then(results => ({
-            results,
+          return checkToxicityBatch(batch, abortSignal).then(batchResults => ({
+            results: batchResults,
             batchNum
           })).catch(err => {
             if (abortSignal?.aborted) {
@@ -903,9 +1066,9 @@ Format your response EXACTLY like this:
         });
         
         // Wait for all batches in this chunk to complete (with cancellation check)
-        let batchResults;
+        let batchResultsArray;
         try {
-          batchResults = await Promise.all(batchPromises);
+          batchResultsArray = await Promise.all(batchPromises);
         } catch (err) {
           if (abortSignal?.aborted) {
             console.log("[SafePlayAI] ⏹️ Chat batch processing cancelled");
@@ -921,19 +1084,22 @@ Format your response EXACTLY like this:
         }
         
         // Apply results from all parallel batches
-        for (const { results, batchNum } of batchResults) {
+        for (const batchResult of batchResultsArray) {
           if (abortSignal?.aborted) break; // Stop if cancelled
           
-          for (const result of results) {
-            checkedTexts.add(result.textKey);
-            
-            if (result.isToxic) {
-              toxicTexts.add(result.textKey);
-              addToxicBadge(result.element);
-              // Report to Supabase
-              reportToxicMessage(result);
-            }
+          const results = batchResult.results || [];
+          const batchNum = batchResult.batchNum;
+          
+        for (const result of results) {
+          checkedTexts.add(result.textKey);
+          
+          if (result.isToxic) {
+            toxicTexts.add(result.textKey);
+            addToxicBadge(result.element);
+            // Report to Supabase (this already increments incidentsToday)
+            reportToxicMessage(result);
           }
+        }
           console.log(`[SafePlayAI] ✅ Completed chat batch ${batchNum}/${totalBatches}`);
         }
       }
@@ -976,6 +1142,9 @@ Format your response EXACTLY like this:
       
       // Remove all existing toxic badges from previous page
       document.querySelectorAll('.safeplay-toxic').forEach(el => el.remove());
+      
+      // Update stats after URL change
+      updateStats();
     }
     
     if (isScanning) {
@@ -1071,10 +1240,38 @@ Format your response EXACTLY like this:
   // START
   // ============================================================================
 
-  console.log("[SafePlayAI] ⏳ Starting in 3 seconds...");
+  console.log("[SafePlayAI] 🚀 Starting immediately...");
   console.log("[SafePlayAI] 💡 Commands: SafePlayAI.scan(), SafePlayAI.status(), SafePlayAI.reset(), SafePlayAI.test('text')");
   
-  // Monitor for URL changes (for SPA navigation)
+  // Initialize immediately
+  lastURL = window.location.href;
+  currentScanAbortController = new AbortController();
+  
+  // Load stats from storage
+  chrome.storage.local.get(['safeplayai_stats', 'safeplayai_last_date'], function(result) {
+    if (result.safeplayai_stats) {
+      pagesScanned = result.safeplayai_stats.pagesScanned || 0;
+      incidentsToday = result.safeplayai_stats.incidentsToday || 0;
+    }
+    
+    // Reset daily stats if new day
+    const today = new Date().toDateString();
+    if (result.safeplayai_last_date !== today) {
+      incidentsToday = 0;
+      pagesScanned = 0;
+      chrome.storage.local.set({
+        safeplayai_last_date: today,
+        safeplayai_stats: { pagesScanned: 0, incidentsToday: 0 }
+      });
+    }
+    
+    updateStats();
+  });
+  
+  // Start initial scan immediately
+  mainScan();
+  
+  // Monitor for URL changes (for SPA navigation) - FASTER CHECKING
   let urlCheckInterval = setInterval(() => {
     const currentURL = window.location.href;
     if (currentURL !== lastURL && lastURL !== '') {
@@ -1088,22 +1285,15 @@ Format your response EXACTLY like this:
       isScanning = false;
       mainScan();
     }
-  }, 1000); // Check every second for URL changes
+  }, 500); // Check every 500ms for faster URL change detection
   
-  // Initial scan after 3 seconds
-  setTimeout(() => {
-    lastURL = window.location.href;
-    currentScanAbortController = new AbortController();
-    mainScan();
-    
-    // Then scan every 10 seconds
-    setInterval(() => {
-      // Only scan if URL hasn't changed (mainScan will handle URL changes)
-      if (window.location.href === lastURL) {
-        mainScan();
-      }
-    }, SCAN_INTERVAL);
-    console.log("[SafePlayAI] 👁️ Scanning every", SCAN_INTERVAL/1000, "seconds");
-  }, 3000);
+  // Then scan every 10 seconds
+  setInterval(() => {
+    // Only scan if URL hasn't changed (mainScan will handle URL changes)
+    if (window.location.href === lastURL && !isScanning) {
+      mainScan();
+    }
+  }, SCAN_INTERVAL);
+  console.log("[SafePlayAI] ⚡ RAPID MODE: Scanning every", SCAN_INTERVAL/1000, "seconds");
 
 })();
