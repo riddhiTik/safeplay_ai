@@ -6,6 +6,8 @@ const CONFIG = {
   GROQ_MODEL: "llama-3.1-8b-instant",
   GROQ_URL: "https://api.groq.com/openai/v1/chat/completions",
   API_DELAY_MS: 2000,
+  SUPABASE_URL: "https://fkriutxzvkahljyrovvh.supabase.co",
+  SUPABASE_ANON_KEY: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZrcml1dHh6dmthaGxqeXJvdnZoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTM0NjE3NTIsImV4cCI6MjA2OTAzNzc1Mn0.qFrDszLGLj0L3WBc3dZFGlqCyla222nAG6vikhaHDrY"
 };
 
 let lastApiCall = 0;
@@ -121,9 +123,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'GET_STATS') {
     sendResponse({ data: currentStats });
   }
+  
+  if (message.type === 'SAVE_TOXIC_MESSAGE') {
+    saveToxicMessageToSupabase(message.data)
+      .then(result => {
+        console.log('[SafePlayAI BG] ✅ Toxic message saved to Supabase');
+        sendResponse({ success: true, result });
+      })
+      .catch(err => {
+        console.error('[SafePlayAI BG] ❌ Error saving to Supabase:', err);
+        sendResponse({ success: false, error: err.message });
+      });
+    return true; // Keep channel open for async response
+  }
 
   return false;
 });
+
+// Save toxic message to Supabase
+async function saveToxicMessageToSupabase(data) {
+  try {
+    const response = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/toxic_messages`, {
+      method: 'POST',
+      headers: {
+        'apikey': CONFIG.SUPABASE_ANON_KEY,
+        'Authorization': `Bearer ${CONFIG.SUPABASE_ANON_KEY}`,
+        'Content-Type': 'application/json',
+        'Prefer': 'return=representation'
+      },
+      body: JSON.stringify(data)
+    });
+    
+    if (!response.ok) {
+      const errorText = await response.text();
+      throw new Error(`Supabase error: ${response.status} - ${errorText}`);
+    }
+    
+    const result = await response.json();
+    return result;
+  } catch (error) {
+    console.error('[SafePlayAI BG] Error saving to Supabase:', error);
+    throw error;
+  }
+}
 
 chrome.runtime.onInstalled.addListener(() => {
   console.log('[SafePlayAI BG] Extension installed');

@@ -4,11 +4,7 @@
     <meta charset="utf-8">
     <style>
         body {
-<<<<<<< HEAD
-            width: 320px;
-=======
             width: 300px;
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
             padding: 20px;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
@@ -77,34 +73,36 @@
             font-size: 10px;
             opacity: 0.8;
         }
-<<<<<<< HEAD
-        .detection-info {
+        .toxic-messages-section {
             background: rgba(255, 255, 255, 0.1);
             border-radius: 8px;
             padding: 12px;
             margin: 15px 0;
             font-size: 11px;
         }
-        .detection-method {
+        .toxic-messages-section h3 {
+            font-size: 12px;
+            font-weight: bold;
+            margin: 0 0 10px 0;
+        }
+        .game-item {
             display: flex;
             justify-content: space-between;
             align-items: center;
             margin: 5px 0;
+            padding: 5px 0;
         }
-        .method-status {
-            padding: 2px 6px;
-            border-radius: 3px;
-            font-size: 9px;
+        .game-name {
+            font-size: 11px;
+        }
+        .game-badge {
+            background: #f44336;
+            color: white;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 10px;
             font-weight: bold;
         }
-        .method-active {
-            background: #4CAF50;
-        }
-        .method-inactive {
-            background: #FF9800;
-        }
-=======
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
         .button {
             background: rgba(255, 255, 255, 0.2);
             border: 1px solid rgba(255, 255, 255, 0.3);
@@ -132,11 +130,7 @@
     <div class="header">
         <img src="icon128.png" alt="SafePlayAI" class="logo">
         <h1 class="title">SafePlayAI</h1>
-<<<<<<< HEAD
-        <p class="subtitle">Enhanced Child Safety Monitor</p>
-=======
         <p class="subtitle">Child Safety Monitor</p>
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
     </div>
     
     <div class="status">
@@ -158,34 +152,16 @@
         </div>
     </div>
     
-<<<<<<< HEAD
-    <div class="detection-info">
-        <div style="font-weight: bold; margin-bottom: 8px;">Detection Methods:</div>
-        <div class="detection-method">
-            <span>Enhanced Rule-based</span>
-            <span class="method-status method-active" id="rule-status">ACTIVE</span>
-        </div>
-        <div class="detection-method">
-            <span>Pattern Matching</span>
-            <span class="method-status method-active" id="pattern-status">ACTIVE</span>
-        </div>
-        <div class="detection-method">
-            <span>Enhanced Detection</span>
-            <span class="method-status" id="ai-status">LOADING</span>
-        </div>
+    <div class="toxic-messages-section" id="toxic-messages-section" style="display: none;">
+        <h3>Toxic Messages by Game:</h3>
+        <div id="games-list"></div>
     </div>
     
-=======
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
     <button class="button" onclick="openDashboard()">Open Parent Dashboard</button>
     <button class="button" onclick="openSettings()">Settings</button>
     
     <div class="footer">
-<<<<<<< HEAD
-        Enhanced protection with 100+ patterns
-=======
         Keeping children safe online
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
     </div>
 
     <script src="popup.js"></script>

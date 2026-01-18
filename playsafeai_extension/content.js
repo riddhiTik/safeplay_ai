@@ -1115,6 +1115,24 @@ async function reportIncident(toxicResult) {
     
     console.log('[SafePlayAI] 🚨 TOXIC CONTENT DETECTED:', toxicResult.word);
     
+    // Prepare data for Supabase
+    const toxicMessageData = {
+      message_content: toxicResult.originalText || toxicResult.messageText || '',
+      detected_word: toxicResult.word || '',
+      confidence: toxicResult.confidence || 0.9,
+      detection_method: toxicResult.method || 'rule-based',
+      game: currentGame?.name || 'Unknown',
+      source_url: window.location.href,
+      username: toxicResult.username || 'Unknown',
+      created_at: new Date().toISOString()
+    };
+    
+    // Push to Supabase via background script
+    chrome.runtime.sendMessage({
+      type: 'SAVE_TOXIC_MESSAGE',
+      data: toxicMessageData
+    }).catch(e => console.error('[SafePlayAI] Error sending to background:', e));
+    
     await saveStats();
     updatePopupStats();
     
@@ -1444,35 +1462,33 @@ async function initialize() {
   currentGame = detectGame();
   console.log(`[SafePlayAI] 🎮 Game detected: ${currentGame.name}`);
   
-  if (currentGame.key !== 'generic' || document.querySelector('[class*="chat"], [id*="chat"]')) {
-    isGamePage = true;
-    
-    // Wait for page to load
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', () => {
-        setTimeout(() => startChatMonitoring(currentGame), 1000);
-      });
-      } else {
+  // Always enable monitoring on all pages
+  isGamePage = true;
+  pagesScanned++;
+  
+  // Wait for page to load
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => {
+      setTimeout(() => startChatMonitoring(currentGame), 1000);
+    });
+  } else {
+    setTimeout(() => startChatMonitoring(currentGame), 1000);
+  }
+  
+  // Monitor for navigation (SPA)
+  let lastUrl = location.href;
+  new MutationObserver(() => {
+    const url = location.href;
+    if (url !== lastUrl) {
+      lastUrl = url;
+      console.log('[SafePlayAI] Page navigation detected, restarting monitoring...');
+      stopChatMonitoring();
+      processedMessages.clear();
+      currentGame = detectGame();
+      pagesScanned++;
       setTimeout(() => startChatMonitoring(currentGame), 1000);
     }
-    
-    // Monitor for navigation (SPA)
-    let lastUrl = location.href;
-    new MutationObserver(() => {
-      const url = location.href;
-      if (url !== lastUrl) {
-        lastUrl = url;
-        console.log('[SafePlayAI] Page navigation detected, restarting monitoring...');
-        stopChatMonitoring();
-        processedMessages.clear();
-        currentGame = detectGame();
-        setTimeout(() => startChatMonitoring(currentGame), 1000);
-      }
-    }).observe(document, { subtree: true, childList: true });
-  } else {
-    console.log('[SafePlayAI] No game detected, monitoring disabled');
-    isGamePage = false;
-  }
+  }).observe(document, { subtree: true, childList: true });
   
   updatePopupStats();
 }

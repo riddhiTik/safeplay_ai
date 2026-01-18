@@ -28,7 +28,8 @@
         "libs/tf.min.js",
         "libs/toxicity.min.js",
         "libs/tesseract.min.js",
-        "smart-dom-analyzer.js"
+        "smart-dom-analyzer.js",
+        "dashboard.html"
       ],
       "matches": ["<all_urls>"]
     }

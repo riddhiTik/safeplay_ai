@@ -1,21 +1,15 @@
-<<<<<<< HEAD
-// SafePlayAI Popup JavaScript - SIMPLE RELIABLE VERSION
-console.log('[SafePlayAI Popup] Simple reliable version loaded');
-=======
 // SafePlayAI Popup JavaScript
 console.log('[SafePlayAI Popup] Script loaded');
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
+
+// Supabase configuration
+const SUPABASE_URL = 'https://fkriutxzvkahljyrovvh.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZrcml1dHh6dmthaGxqeXJvdnZoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTM0NjE3NTIsImV4cCI6MjA2OTAzNzc1Mn0.qFrDszLGLj0L3WBc3dZFGlqCyla222nAG6vikhaHDrY';
 
 // Initialize stats
 let currentStats = {
     pagesScanned: 0,
     incidentsToday: 0,
-<<<<<<< HEAD
-    isGamePage: false,
-    enhancedDetectionActive: true
-=======
-    isGamePage: false
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
+    isGamePage: true  // Always true - we monitor all pages now
 };
 
 // Update popup display
@@ -27,39 +21,10 @@ function updateDisplay() {
     const statusText = document.getElementById('status-text');
     const statusDetail = document.getElementById('status-detail');
     
-<<<<<<< HEAD
-    // Update detection method status
-    const aiStatus = document.getElementById('ai-status');
-    const ruleStatus = document.getElementById('rule-status');
-    const patternStatus = document.getElementById('pattern-status');
-    
-    // Rule-based is always active
-    ruleStatus.textContent = 'ACTIVE';
-    ruleStatus.className = 'method-status method-active';
-    
-    // Pattern matching is always active
-    patternStatus.textContent = 'ACTIVE';
-    patternStatus.className = 'method-status method-active';
-    
-    // Enhanced detection is always active
-    aiStatus.textContent = 'ACTIVE';
-    aiStatus.className = 'method-status method-active';
-    
-    if (currentStats.isGamePage) {
-        statusIndicator.style.background = '#4CAF50';
-        statusText.textContent = 'Active & Monitoring';
-        statusDetail.textContent = 'Enhanced rule-based detection active (100+ patterns)';
-=======
-    if (currentStats.isGamePage) {
-        statusIndicator.style.background = '#4CAF50';
-        statusText.textContent = 'Active & Monitoring';
-        statusDetail.textContent = 'Scanning for toxic content...';
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
-    } else {
-        statusIndicator.style.background = '#FF9800';
-        statusText.textContent = 'Standby Mode';
-        statusDetail.textContent = 'Not a game page - monitoring disabled';
-    }
+    // Always show active monitoring - we monitor all pages now
+    statusIndicator.style.background = '#4CAF50';
+    statusText.textContent = 'Active & Monitoring';
+    statusDetail.textContent = 'Scanning for toxic content...';
 }
 
 // Listen for stats updates from content script
@@ -79,13 +44,6 @@ function requestStats() {
                 if (response && response.data) {
                     currentStats = response.data;
                     updateDisplay();
-<<<<<<< HEAD
-                    console.log('[SafePlayAI Popup] Got stats:', currentStats);
-                } else {
-                    console.log('[SafePlayAI Popup] No response from content script');
-                    // Use default stats
-                    updateDisplay();
-=======
                     console.log('[SafePlayAI Popup] Got stats from content script:', currentStats);
                 } else {
                     console.log('[SafePlayAI Popup] No response from content script, trying background');
@@ -97,7 +55,6 @@ function requestStats() {
                             console.log('[SafePlayAI Popup] Got stats from background:', currentStats);
                         }
                     });
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
                 }
             });
         }
@@ -105,24 +62,88 @@ function requestStats() {
 }
 
 function openDashboard() {
-    chrome.tabs.create({ url: 'https://riddhiTik.github.io/safeplayai-privacy/' });
+    // Open the local dashboard HTML file
+    chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
 }
 
 function openSettings() {
     chrome.tabs.create({ url: 'https://riddhiTik.github.io/safeplayai-privacy/' });
 }
 
+// Fetch toxic messages by game from Supabase
+async function fetchToxicMessagesByGame() {
+    try {
+        const today = new Date().toISOString().split('T')[0];
+        const response = await fetch(
+            `${SUPABASE_URL}/rest/v1/toxic_messages?select=game&created_at=gte.${today}`,
+            {
+                headers: {
+                    'apikey': SUPABASE_ANON_KEY,
+                    'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+                    'Content-Type': 'application/json'
+                }
+            }
+        );
+        
+        if (!response.ok) {
+            console.error('[SafePlayAI Popup] Failed to fetch toxic messages:', response.status);
+            return;
+        }
+        
+        const data = await response.json();
+        const gameCounts = {};
+        data.forEach(msg => {
+            const game = msg.game || 'Unknown';
+            gameCounts[game] = (gameCounts[game] || 0) + 1;
+        });
+        updateToxicMessagesDisplay(gameCounts);
+    } catch (error) {
+        console.error('[SafePlayAI Popup] Error fetching toxic messages:', error);
+    }
+}
+
+function updateToxicMessagesDisplay(gameCounts) {
+    const section = document.getElementById('toxic-messages-section');
+    const gamesList = document.getElementById('games-list');
+    
+    if (!section || !gamesList) return;
+    
+    const games = Object.keys(gameCounts);
+    if (games.length === 0) {
+        section.style.display = 'none';
+        return;
+    }
+    
+    section.style.display = 'block';
+    gamesList.innerHTML = '';
+    
+    games.forEach(game => {
+        const gameItem = document.createElement('div');
+        gameItem.className = 'game-item';
+        
+        const gameName = document.createElement('span');
+        gameName.className = 'game-name';
+        gameName.textContent = game;
+        
+        const badge = document.createElement('span');
+        badge.className = 'game-badge';
+        badge.textContent = gameCounts[game];
+        
+        gameItem.appendChild(gameName);
+        gameItem.appendChild(badge);
+        gamesList.appendChild(gameItem);
+    });
+}
+
 // Initialize display and request stats immediately
 updateDisplay();
 requestStats();
+fetchToxicMessagesByGame();
 
-<<<<<<< HEAD
-// Request stats every 2 seconds to keep popup updated
-setInterval(requestStats, 2000);
-=======
 // Request stats every second to keep popup updated
 setInterval(requestStats, 1000);
->>>>>>> 7328946cf5ec29eff218024ce12794c559590248
+// Refresh toxic messages every 5 seconds
+setInterval(fetchToxicMessagesByGame, 5000);
 
 // Also request stats when popup gains focus
 window.addEventListener('focus', requestStats);
