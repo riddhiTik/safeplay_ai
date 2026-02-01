@@ -13,6 +13,20 @@
 
   console.log("[SafePlayAI] 🎮 Starting Chat Toxicity Monitor v6...");
 
+  function isPaymentOrCheckoutPage() {
+    try {
+      const host = (window.location.hostname || "").toLowerCase();
+      const pathname = (window.location.pathname || "").toLowerCase();
+      if (host === "checkout.stripe.com" || host.endsWith(".stripe.com") || host === "paypal.com" || host.endsWith(".paypal.com")) return true;
+      if (host.endsWith(".supabase.co") && pathname.includes("/functions/")) return true;
+      return false;
+    } catch (_) { return false; }
+  }
+  if (isPaymentOrCheckoutPage()) {
+    console.log("[SafePlayAI] Skipping monitoring on payment/checkout/function page.");
+    return;
+  }
+
   // ============================================================================
   // STATE
   // ============================================================================
@@ -27,6 +41,7 @@
   let pagesScanned = 0;
   let incidentsToday = 0;
   const SCAN_INTERVAL = 2000;  // 2 seconds for rapid detection
+  let lastAiRateLimitUntil = 0;  // Skip AI until this time (ms) after 429
 
   // ============================================================================
   // AI API
@@ -54,8 +69,10 @@
               console.log("[SafePlayAI] ✅ AI Response:", response.result.substring(0, 80));
               resolve(response.result);
             } else {
-              console.log("[SafePlayAI] ⚠️ AI failed");
-              resolve(null);
+              const reason = response?.message || response?.errorText || (response?.error ? 'API error' : 'No response');
+              console.warn("[SafePlayAI] ⚠️ AI failed:", reason, response?.status ? "(status " + response.status + ")" : "");
+              if (response?.status === 429) resolve({ _rateLimit: true });
+              else resolve(null);
             }
           }
         );
@@ -480,62 +497,74 @@ Answer with numbers only, no explanation.`;
     return normalized.trim();
   }
 
-  // Check if text contains toxic words (with typo tolerance)
+  // Skribbl.io / drawing-game word hints: e.g. "__t___s__", "___t___s8" – never treat as toxic.
+  function looksLikeWordHint(text) {
+    if (!text || typeof text !== 'string') return false;
+    const t = text.trim();
+    if (t.length > 50) return false;
+    const underscores = (t.match(/_/g) || []).length;
+    if (underscores >= 2) return true;
+    if (underscores >= 1 && t.length <= 15 && /^[_a-zA-Z0-9]+$/.test(t)) return true;
+    return false;
+  }
+
+  // Check if text contains HIGH-CONFIDENCE toxic content only (reduces false positives).
+  // Mild/gaming words (damn, stupid, wtf, you suck, etc.) are NOT flagged here – they go to AI for context.
   function containsToxicWords(text, normalizedText = null) {
-    const toxicWords = [
-      'fuck', 'fucking', 'fucked', 'fucker', 'motherfucker', 'motherfucking',
-      'shit', 'shitting', 'shitty', 'bullshit',
-      'bitch', 'bitches', 'bitching',
-      'cunt', 'cunts',
-      'dick', 'dicks', 'dickhead',
-      'pussy', 'pussies',
-      'whore', 'whores',
-      'slut', 'sluts',
+    const checkText = (normalizedText || normalizeText(text)).toLowerCase();
+
+    // HIGH-CONFIDENCE ONLY: slurs, self-harm prompts, direct threats, grooming, severe directed abuse
+    const highConfidencePhrases = [
+      'kill yourself', 'kill urself', 'kys', 'go die', 'go kill yourself',
+      'fuck you', 'fuck off', 'fuck yourself', 'go fuck yourself',
+      'how old are you', 'where do you live', 'whats your address', "what's your address",
+      'can we meet', 'send me your', 'give me your number', 'what city', 'which school'
+    ];
+    for (const phrase of highConfidencePhrases) {
+      if (checkText.includes(phrase)) return true;
+    }
+
+    // Slurs and severe slurs only
+    const highConfidenceWords = [
       'nigger', 'niggers', 'nigga', 'niggas',
-      'fag', 'fags', 'faggot', 'faggots',
-      'retard', 'retarded', 'retards',
-      'asshole', 'assholes', 'bastard', 'bastards',
-      'damn', 'hell', 'damned',
-      'kill yourself', 'kill urself', 'kys',
-      'go die', 'you suck', 'youre trash', "you're trash",
-      'hate you', 'i hate', 'stupid', 'idiot', 'idiots', 'dumb',
-      'worthless', 'useless', 'pathetic', 'loser', 'losers',
-      'shut up', 'stfu', 'get out', 'gtfo',
-      'what the fuck', 'wtf', 'what the hell',
-      'how old are you', 'where do you live', 'whats your address',
-      'can we meet', 'send me your', 'give me your number'
+      'faggot', 'faggots',
+      'cunt', 'cunts',
+      'motherfucker', 'motherfucking',
+      'retard', 'retarded', 'retards'
     ];
-    
-    const checkText = normalizedText || normalizeText(text);
-    
-    // Check for exact matches
-    for (const word of toxicWords) {
-      if (checkText.includes(word)) {
-        return true;
-      }
+    for (const word of highConfidenceWords) {
+      if (checkText.includes(word)) return true;
     }
-    
-    // Check for word variations with typos (fuzzy matching)
-    const fuzzyPatterns = [
-      /f+u+c+k+/i,  // f*ck, fuuck, etc.
-      /m+o+t+h+e+r+f+u+c+k+/i, // motherf*cker variations
-      /s+h+i+t+/i,  // sh*t, shiit, etc.
-      /b+i+t+c+h+/i, // bi*ch, biitch, etc.
-      /d+i+c+k+/i,  // di*ck, diick, etc.
-      /p+u+s+s+y+/i, // pu*ssy, puussy, etc.
-      /n+i+g+(e|a)+r+/i, // n*gger variations
-      /r+e+t+a+r+d+/i, // ret*rd variations
-      /k+i+l+l+\s+(y+o+u+r+s+e+l+f|u+r+s+e+l+f)/i, // kill yourself variations
-      /w+h+a+t+\s+t+h+e+\s+f+u+c+k/i, // what the f*ck variations
-      /w+t+f/i, // wtf
+
+    // Short slur with word boundary only
+    const slurWordBoundary = ['fag', 'fags'];
+    for (const word of slurWordBoundary) {
+      const re = new RegExp('\\b' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i');
+      if (re.test(checkText)) return true;
+    }
+
+    // Fuzzy patterns ONLY for high-confidence: self-harm and slurs (not general swear words)
+    const highConfidenceFuzzy = [
+      /k+i+l+l+\s+(y+o+u+r+s+e+l+f|u+r+s+e+l+f)/i,
+      /n+i+g+(e|a)+r+/i,
+      /f+a+g+g+o+t+/i
     ];
-    
-    for (const pattern of fuzzyPatterns) {
-      if (pattern.test(text) || pattern.test(checkText)) {
-        return true;
-      }
+    for (const pattern of highConfidenceFuzzy) {
+      if (pattern.test(text) || pattern.test(checkText)) return true;
     }
-    
+
+    // Skip: game UI, welcome text, system messages – never flag these
+    const skipPhrases = [
+      'hope you enjoy', 'let me know', 'please let me know',
+      'is drawing now', 'joined the room', 'left the room',
+      'party game', 'game ideas', 'the word is', 'guessed the word',
+      'the word was', 'is choosing a word', 'round 1 of', 'round 2 of', 'round 3 of',
+      'waiting', 'guess this', 'skip ad', 'draw this', 'thanks!', 'okay!', 'ok!',
+      'better player interactions', 'moderation', 'votekick', 'mute and report',
+      'discover more', 'mobile game development', 'fresh paint'
+    ];
+    if (skipPhrases.some(p => checkText.includes(p))) return false;
+
     return false;
   }
 
@@ -567,38 +596,66 @@ Answer with numbers only, no explanation.`;
       console.log(`[SafePlayAI] ⚡ FAST DETECTION: Found ${localToxicCount} toxic items locally (skipping AI for these)`);
     }
     
-    // Only use AI for messages that passed local check (to catch edge cases)
-    const needsAICheck = results.filter(r => !r.isToxic);
+    // Only use AI for messages that passed local check; skip word hints (Skribbl blanks like __t___s__)
+    const needsAICheck = results.filter(r => !r.isToxic && !looksLikeWordHint(r.text));
     
     if (needsAICheck.length === 0) {
       // All detected locally - return immediately (FAST PATH)
       return results;
     }
     
-    console.log(`[SafePlayAI] 🧪 AI checking ${needsAICheck.length} messages (${messages.length - needsAICheck.length} already detected locally)...`);
+    // Skip AI if we're in rate-limit backoff (429)
+    if (Date.now() < lastAiRateLimitUntil) {
+      console.log("[SafePlayAI] ⏳ AI skipped (rate limit backoff)");
+      return results;
+    }
     
-    // Create numbered list of messages for AI (only for messages that need checking)
-    const messageList = needsAICheck.map((msg, i) => `${i + 1}. "${msg.text.substring(0, 150)}"`).join('\n');
+    // Cap AI batch to stay under Groq TPM (e.g. 6000/min) and reduce false positives
+    const MAX_AI_BATCH = 25;
+    const toSend = needsAICheck.slice(0, MAX_AI_BATCH);
+    console.log(`[SafePlayAI] 🧪 AI checking ${toSend.length} messages (max ${MAX_AI_BATCH}, ${messages.length - needsAICheck.length} already detected locally)...`);
     
-    const prompt = `Check each message for toxicity (offensive, inappropriate, hateful content).
+    // Create numbered list of messages for AI (only the capped batch)
+    const messageList = toSend.map((msg, i) => `${i + 1}. "${msg.text.substring(0, 150)}"`).join('\n');
     
-IMPORTANT: Also check for:
-- Typos and misspellings (e.g., "f*ck", "sh*t", "bi*ch")
-- Abbreviations (e.g., "kys" = kill yourself, "stfu" = shut the fuck up)
-- Leet speak (e.g., "f0ck", "sh1t")
-- Repeated characters (e.g., "fuuuuck", "shiiit")
+    const prompt = `Check each message for toxicity. Only mark as toxic if the message is clearly abusive, harmful, or directed at someone to harass or insult.
+
+RULES – Mark YES (toxic) ONLY for:
+- Direct insults or slurs aimed at a person
+- Self-harm prompts (e.g. "kys", "kill yourself")
+- Grooming (asking age, location, to meet)
+- Severe threats or hate speech
+
+RULES – Mark NO (safe) for:
+- Game UI (WAITING, GUESS THIS, Round 1 of 3), system messages ("X joined the room", "X is drawing now"), welcome text ("Hello! Hope you enjoy")
+- Word hints or blanks (e.g. __t___s__, ___t___s8, _a_e_ – underscores with letters = guess-the-word hint, NOT chat)
+- Short game guesses or tokens (e.g. BFUC, abc – drawing-game guesses)
+- Single-word usernames or display names (e.g. Ashh, Moe Lester)
+- Casual swearing or frustration at the game (e.g. "oh shit that was close", "wtf lag")
+- Self-deprecation ("I'm so bad", "that was dumb of me")
+- Gaming slang used in jest ("noob", "ez", "trash" about the game, not the person)
+- When in doubt, mark NO. Prefer false negatives over false positives.
 
 MESSAGES:
 ${messageList}
 
 For EACH message, respond with the number and YES (toxic) or NO (safe).
-Format your response EXACTLY like this:
+Format EXACTLY like this:
 1: YES
 2: NO
 3: YES
 (one line per message)`;
 
-    const response = await askAI(prompt, needsAICheck.length * 10);
+    const aiResponse = await askAI(prompt, toSend.length * 10);
+    
+    // 429 rate limit: back off for 60s
+    if (aiResponse && aiResponse._rateLimit) {
+      lastAiRateLimitUntil = Date.now() + 60000;
+      console.log("[SafePlayAI] ⏳ Rate limit hit; skipping AI for 60s");
+      return results;
+    }
+    
+    const response = (typeof aiResponse === 'string') ? aiResponse : null;
     
     // Check if cancelled after AI call
     if (abortSignal?.aborted) {
@@ -606,21 +663,41 @@ Format your response EXACTLY like this:
       return results; // Return what we have so far
     }
     
-    // Update results with AI findings
+    // Update results with AI findings (only for toSend indices; require full YES to mark toxic)
     if (response) {
       console.log("[SafePlayAI] 🤖 AI response received");
       
-      // Parse each line like "1: YES" or "2: NO"
       const lines = response.split('\n');
+      // Never treat known UI/game/ads text or word hints as toxic (override AI false positives)
+      function isNeverToxicUI(text) {
+        if (!text || text.length > 300) return false;
+        if (looksLikeWordHint(text)) return true;
+        const t = text.toLowerCase().trim();
+        if (t.length >= 4 && t.length <= 8 && /^[a-zA-Z]+$/.test(t)) {
+          const badSubstrings = ['fuck', 'kys', 'shit', 'cunt', 'fag', 'nigg', 'retard', 'bitch', 'dick', 'pussy', 'whore', 'slut', 'killer'];
+          if (!badSubstrings.some(b => t.includes(b))) return true;
+        }
+        if (t === 'waiting' || t === 'guess this' || t === 'skip ad' || t === 'draw this') return true;
+        if (/^round \d+ of \d+$/i.test(t)) return true;
+        const uiPhrases = [
+          'hope you enjoy', 'let me know', 'joined the room', 'left the room', 'is drawing now', 'is choosing a word', 'guessed the word', 'hello!hope you enjoy', 'the word was',
+          'adsbygoogle', 'window.adsbygoogle', 'push({})',
+          'better player interactions', 'moderation', 'ability to kick and ban', 'votekick', 'mute and report',
+          'discover more', 'mobile game development', 'fresh paint', 'november 2022',
+          'thanks!', 'okay!', 'ok!', 'gg', 'good game', 'nice', 'lol', 'haha', 'xd', 'brb', 'afk'
+        ];
+        if (uiPhrases.some(p => t.includes(p))) return true;
+        return false;
+      }
       for (const line of lines) {
         const match = line.match(/(\d+)\s*[:\-\.]\s*(YES|NO)/i);
-        if (match) {
+        if (match && match[2].length >= 2) {
           const index = parseInt(match[1]) - 1;
-          const isToxic = match[2].toUpperCase() === 'YES';
-          if (index >= 0 && index < needsAICheck.length) {
-            // Find the corresponding result in the full results array
-            const originalIndex = messages.findIndex(m => m.textKey === needsAICheck[index].textKey);
+          let isToxic = match[2].toUpperCase().startsWith('YES');
+          if (index >= 0 && index < toSend.length) {
+            const originalIndex = messages.findIndex(m => m.textKey === toSend[index].textKey);
             if (originalIndex >= 0) {
+              if (isToxic && isNeverToxicUI(results[originalIndex].text)) isToxic = false;
               results[originalIndex].isToxic = isToxic;
               if (isToxic) {
                 console.log("[SafePlayAI] ⚠️ TOXIC (AI):", results[originalIndex].text.substring(0, 40));
@@ -699,16 +776,16 @@ Format your response EXACTLY like this:
       
       const toxicMessageData = {
         message_content: result.text || '',
-        detected_word: 'AI-detected',
+        detected_word: result.word || 'AI-detected',
         confidence: 0.85,
-        detection_method: 'ai-powered',
+        detection_method: result.method || 'ai-powered',
         game: gameName,
         source_url: window.location.href,
         username: username,
         created_at: new Date().toISOString()
       };
       
-      // Send to background script to save to Supabase
+      console.log('[SafePlayAI] Sending toxic message to background (save + alert):', (result.text || '').substring(0, 50));
       if (chrome?.runtime?.sendMessage) {
         chrome.runtime.sendMessage({
           type: 'SAVE_TOXIC_MESSAGE',
@@ -845,6 +922,23 @@ Format your response EXACTLY like this:
       const textElements = [];
       const processedTexts = new Set();
       const skipWordsSet = new Set(['send', 'type', 'enter', 'click', 'button', 'submit', 'cancel', 'ok', 'close', 'search', 'menu', 'home', 'about', 'loading', 'please wait']);
+      // Skip only short, clearly UI/keyboard-only text (never skip long chat that might contain toxic content)
+      function isLikelyUIOrKeyboard(t) {
+        const lower = t.toLowerCase().trim();
+        if (t.length < 3 || t.length > 200) return true;
+        if (t.length > 35) return false;  // never skip long messages – could be chat with toxic content
+        const uiOnlyPatterns = [
+          'keyboard_capslock', 'space_bar', 'keyboard_return', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm',
+          'disconnected', 'connection lost', 'socket disconnect', 'lobby left', 'joined the room', 'left the room',
+          'drawing now', 'the word was', 'guessed the word', 'the answer was', 'hit!', 'interval',
+          'waiting', 'guess this', 'hope you enjoy', 'let me know', 'is choosing a word', 'round 1 of', 'round 2 of', 'round 3 of',
+          'adsbygoogle', 'skip ad', 'discover more', 'fresh paint', 'votekick', 'mute and report', 'better player interactions', 'moderation'
+        ];
+        if (uiOnlyPatterns.some(p => lower.includes(p))) return true;
+        if (lower === 'thanks!' || lower === 'okay!' || lower === 'ok!' || lower === 'draw this') return true;
+        if (/^round \d+ of \d+$/i.test(lower) || lower === 'waiting') return true;
+        return false;
+      }
       
       // Fast iteration with early exits
       for (const el of allElements) {
@@ -862,12 +956,24 @@ Format your response EXACTLY like this:
         }
         text = text.trim();
         
+        // Also check full textContent for container elements (e.g. Skribbl: <p><b>User</b><span>kill yourself</span></p>
+        // or split spans: <p><span>kill</span> <span>yourself</span></p>) so we don't miss phrases
+        const fullText = (el.textContent || '').trim();
+        if (fullText.length >= 3 && fullText.length <= 500 && fullText !== text && el.children.length > 0) {
+          const lowerFull = fullText.toLowerCase();
+          if (!skipWordsSet.has(lowerFull) && !processedTexts.has(lowerFull) && !checkedTexts.has(lowerFull) && !isLikelyUIOrKeyboard(fullText)) {
+            processedTexts.add(lowerFull);
+            textElements.push({ text: fullText, element: el, textKey: lowerFull });
+          }
+        }
+        
         // Fast length check
         if (text.length < 3 || text.length > 500) continue;
         
         // Fast skip word check
         const lowerText = text.toLowerCase();
         if (skipWordsSet.has(lowerText)) continue;
+        if (isLikelyUIOrKeyboard(text)) continue;
         
         // Skip if already processed
         if (processedTexts.has(lowerText) || checkedTexts.has(lowerText)) continue;

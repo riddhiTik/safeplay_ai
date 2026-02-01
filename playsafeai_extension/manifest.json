@@ -29,7 +29,9 @@
         "libs/toxicity.min.js",
         "libs/tesseract.min.js",
         "smart-dom-analyzer.js",
-        "dashboard.html"
+        "dashboard.html",
+        "stripe-success.html",
+        "stripe-cancel.html"
       ],
       "matches": ["<all_urls>"]
     }

@@ -1,0 +1,53 @@
+SAFEPLAYAI EMAIL NOTIFICATIONS SETUP CHECKLIST
+================================================
+
+PHASE 1: Resend Account Setup
+[ ] Sign up at resend.com
+[ ] Verify domain OR use onboarding@resend.dev for testing
+[ ] Create API key and copy it
+[ ] Note: API key starts with "re_"
+
+PHASE 2: Supabase CLI Setup
+[ ] Install Supabase CLI: Run .\install_supabase_cli.ps1
+[ ] OR manually: scoop bucket add supabase https://github.com/supabase/scoop-bucket.git
+[ ] Then: scoop install supabase
+[ ] Login: supabase login
+[ ] Link project: supabase link --project-ref rfckejeoneliaxzsoffp
+[ ] Get database password from Supabase Dashboard
+
+PHASE 3: Get Required Keys
+[ ] RESEND_API_KEY: From Resend dashboard
+[ ] SUPABASE_SERVICE_ROLE_KEY: Supabase Dashboard > Settings > API > service_role
+[ ] FROM_EMAIL: onboarding@resend.dev (testing) or your verified domain
+
+PHASE 4: Set Secrets
+[ ] Run: supabase secrets set RESEND_API_KEY=re_xxxxx
+[ ] Run: supabase secrets set FROM_EMAIL=onboarding@resend.dev
+[ ] Run: supabase secrets set SUPABASE_URL=https://rfckejeoneliaxzsoffp.supabase.co
+[ ] Run: supabase secrets set SUPABASE_SERVICE_ROLE_KEY=eyJhbGci...
+
+PHASE 5: Deploy Functions
+[ ] Deploy: supabase functions deploy daily-digest
+[ ] Deploy: supabase functions deploy realtime-alert
+[ ] Verify both show "deployed successfully"
+
+PHASE 6: Setup Cron Job
+[ ] Go to Supabase Dashboard > SQL Editor
+[ ] Open supabase/migrations/setup_daily_digest_cron.sql
+[ ] Replace YOUR_SERVICE_ROLE_KEY with actual key
+[ ] Run the SQL query
+[ ] Verify: SELECT * FROM cron.job;
+
+PHASE 7: Testing
+[ ] Test real-time alert: Send "kill yourself" message while logged in
+[ ] Check email inbox for alert
+[ ] Test daily digest: Run curl command or wait for scheduled time
+[ ] Check function logs in Supabase Dashboard
+
+PHASE 8: Verification
+[ ] Real-time alerts working (tested)
+[ ] Daily digest scheduled (cron job created)
+[ ] Emails being delivered (check Resend dashboard)
+[ ] No errors in function logs
+
+DONE! ✅

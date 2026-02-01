@@ -1,0 +1,11 @@
+[functions.stripe-create-checkout]
+verify_jwt = false
+
+[functions.stripe-webhook]
+verify_jwt = false
+
+[functions.stripe-success]
+verify_jwt = false
+
+[functions.stripe-cancel]
+verify_jwt = false

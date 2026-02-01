@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <style>
         body {
-            width: 300px;
+            width: 350px;
             padding: 20px;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
@@ -124,6 +124,89 @@
             text-align: center;
             margin-top: 15px;
         }
+        .auth-container {
+            margin: 15px 0;
+        }
+        .auth-form {
+            display: none;
+        }
+        .auth-form.active {
+            display: block;
+        }
+        .auth-input {
+            width: 100%;
+            padding: 10px;
+            margin: 5px 0;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.1);
+            color: white;
+            font-size: 12px;
+            box-sizing: border-box;
+        }
+        .auth-input::placeholder {
+            color: rgba(255, 255, 255, 0.6);
+        }
+        .auth-input:focus {
+            outline: none;
+            border-color: rgba(255, 255, 255, 0.5);
+            background: rgba(255, 255, 255, 0.15);
+        }
+        .auth-error {
+            color: #ff6b6b;
+            font-size: 11px;
+            margin: 5px 0;
+            min-height: 16px;
+        }
+        .auth-success {
+            color: #51cf66;
+            font-size: 11px;
+            margin: 5px 0;
+            min-height: 16px;
+        }
+        .auth-toggle {
+            background: transparent;
+            border: none;
+            color: rgba(255, 255, 255, 0.8);
+            cursor: pointer;
+            font-size: 11px;
+            margin-top: 10px;
+            text-decoration: underline;
+            padding: 0;
+        }
+        .auth-toggle:hover {
+            color: white;
+        }
+        .user-info {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            padding: 12px;
+            margin: 15px 0;
+            font-size: 12px;
+            display: none;
+        }
+        .user-info.active {
+            display: block;
+        }
+        .logout-btn {
+            margin-top: 8px;
+        }
+        .main-content {
+            display: none;
+        }
+        .main-content.active {
+            display: block;
+        }
+        .stripe-test-section {
+            margin-top: 12px;
+            padding-top: 12px;
+            border-top: 1px solid rgba(255, 255, 255, 0.2);
+            font-size: 11px;
+        }
+        .button-secondary {
+            background: rgba(255, 255, 255, 0.1);
+            font-size: 11px;
+        }
     </style>
 </head>
 <body>
@@ -133,6 +216,34 @@
         <p class="subtitle">Child Safety Monitor</p>
     </div>
     
+    <!-- Auth Container -->
+    <div class="auth-container" id="auth-container">
+        <div id="login-form" class="auth-form active">
+            <p style="font-size: 11px; opacity: 0.95; margin: 0 0 10px 0; line-height: 1.4;">Log in to save toxic messages and receive <strong>real-time</strong> and <strong>daily digest</strong> email alerts.</p>
+            <input type="email" id="login-email" class="auth-input" placeholder="Email" />
+            <input type="password" id="login-password" class="auth-input" placeholder="Password" />
+            <button class="button" id="login-btn">Login</button>
+            <div class="auth-error" id="login-error"></div>
+            <div class="auth-success" id="login-success"></div>
+            <button class="auth-toggle" id="show-signup">Don't have an account? Sign up</button>
+        </div>
+        
+        <div id="signup-form" class="auth-form">
+            <input type="email" id="signup-email" class="auth-input" placeholder="Email" />
+            <input type="password" id="signup-password" class="auth-input" placeholder="Password (min 6 characters)" />
+            <button class="button" id="signup-btn">Sign Up</button>
+            <div class="auth-error" id="signup-error"></div>
+            <div class="auth-success" id="signup-success"></div>
+            <button class="auth-toggle" id="show-login">Already have an account? Login</button>
+        </div>
+        
+        <div class="user-info" id="user-info">
+            <div style="margin-bottom: 8px;">Logged in as: <strong id="user-email"></strong></div>
+            <button class="button logout-btn" id="logout-btn">Logout</button>
+        </div>
+    </div>
+    
+    <div class="main-content" id="main-content">
     <div class="status">
         <span class="status-indicator" id="status-indicator"></span>
         <strong id="status-text">Loading...</strong>
@@ -157,13 +268,22 @@
         <div id="games-list"></div>
     </div>
     
-    <button class="button" onclick="openDashboard()">Open Parent Dashboard</button>
-    <button class="button" onclick="openSettings()">Settings</button>
+    <button class="button" id="dashboard-button">Open Parent Dashboard</button>
+    <button class="button" id="settings-button">Settings</button>
+    
+    <div class="stripe-test-section" id="stripe-test-section" style="display: none;">
+        <div style="font-size: 10px; opacity: 0.8; margin-bottom: 6px;">Stripe integration (test)</div>
+        <div id="stripe-status-text" style="font-size: 10px; color: #51cf66; margin-bottom: 4px;"></div>
+        <div id="subscribe-error" class="auth-error" style="min-height: 14px; font-size: 10px;"></div>
+        <button class="button button-secondary" id="subscribe-btn">Subscribe (Test)</button>
+    </div>
     
     <div class="footer">
         Keeping children safe online
     </div>
+    </div>
 
+    <script src="config.js"></script>
     <script src="popup.js"></script>
 </body>
 </html> 

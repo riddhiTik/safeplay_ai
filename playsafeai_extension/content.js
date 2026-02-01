@@ -1453,20 +1453,39 @@ function updatePopupStats() {
 // INITIALIZATION
 // ============================================================================
 
+function isPaymentOrCheckoutPage() {
+  try {
+    const host = (window.location.hostname || '').toLowerCase();
+    const pathname = (window.location.pathname || '').toLowerCase();
+    if (host === 'checkout.stripe.com' || host.endsWith('.stripe.com') || host === 'paypal.com' || host.endsWith('.paypal.com')) return true;
+    if (host.endsWith('.supabase.co') && pathname.includes('/functions/')) return true;
+    return false;
+  } catch (_) { return false; }
+}
+
 async function initialize() {
   console.log('[SafePlayAI] Initializing universal chat monitor...');
-  
+  if (isPaymentOrCheckoutPage()) {
+    console.log('[SafePlayAI] Skipping monitoring on payment/checkout page.');
+    return;
+  }
+
+  const allowed = await new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type: 'CHECK_ACCESS' }, (r) => resolve(r && r.allowed === true));
+  });
+  if (!allowed) {
+    console.log('[SafePlayAI] No active subscription — monitoring disabled. Subscribe in the extension popup to enable.');
+    return;
+  }
+
   await loadStats();
   
-  // Detect game
   currentGame = detectGame();
   console.log(`[SafePlayAI] 🎮 Game detected: ${currentGame.name}`);
   
-  // Always enable monitoring on all pages
   isGamePage = true;
   pagesScanned++;
   
-  // Wait for page to load
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
       setTimeout(() => startChatMonitoring(currentGame), 1000);
@@ -1475,7 +1494,6 @@ async function initialize() {
     setTimeout(() => startChatMonitoring(currentGame), 1000);
   }
   
-  // Monitor for navigation (SPA)
   let lastUrl = location.href;
   new MutationObserver(() => {
     const url = location.href;

@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Game Settings - SafePlayAI</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            padding: 30px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding-bottom: 20px;
+            border-bottom: 2px solid #f0f0f0;
+        }
+
+        .header h1 {
+            color: #667eea;
+            font-size: 2em;
+            margin-bottom: 10px;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 30px;
+            border-bottom: 2px solid #f0f0f0;
+        }
+
+        .tab {
+            padding: 12px 24px;
+            background: transparent;
+            border: none;
+            border-bottom: 3px solid transparent;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: 600;
+            color: #666;
+            transition: all 0.3s;
+        }
+
+        .tab.active {
+            color: #667eea;
+            border-bottom-color: #667eea;
+        }
+
+        .tab-content {
+            display: none;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        .games-list {
+            display: grid;
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+
+        .game-card {
+            background: #f8f9fa;
+            border: 2px solid #e0e0e0;
+            border-radius: 10px;
+            padding: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .game-card.custom {
+            border-color: #667eea;
+            background: #f0f4ff;
+        }
+
+        .game-info h3 {
+            color: #333;
+            margin-bottom: 8px;
+        }
+
+        .game-info p {
+            color: #666;
+            font-size: 14px;
+            margin: 4px 0;
+        }
+
+        .game-badge {
+            display: inline-block;
+            background: #667eea;
+            color: white;
+            padding: 4px 10px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 600;
+            margin-left: 10px;
+        }
+
+        .game-badge.custom {
+            background: #4CAF50;
+        }
+
+        .game-actions {
+            display: flex;
+            gap: 10px;
+        }
+
+        .btn {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: all 0.2s;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5568d3;
+        }
+
+        .btn-danger {
+            background: #ff6b6b;
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #ee5a5a;
+        }
+
+        .btn-secondary {
+            background: #6c757d;
+            color: white;
+        }
+
+        .btn-secondary:hover {
+            background: #5a6268;
+        }
+
+        .form-section {
+            background: #f8f9fa;
+            border-radius: 10px;
+            padding: 25px;
+            margin-bottom: 20px;
+        }
+
+        .form-section h3 {
+            color: #667eea;
+            margin-bottom: 15px;
+            font-size: 1.2em;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 8px;
+        }
+
+        .form-group input,
+        .form-group textarea,
+        .form-group select {
+            width: 100%;
+            padding: 10px;
+            border: 2px solid #e0e0e0;
+            border-radius: 6px;
+            font-size: 14px;
+            font-family: inherit;
+        }
+
+        .form-group input:focus,
+        .form-group textarea:focus,
+        .form-group select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .form-group textarea {
+            min-height: 100px;
+            resize: vertical;
+        }
+
+        .form-group small {
+            display: block;
+            color: #666;
+            margin-top: 5px;
+            font-size: 12px;
+        }
+
+        .array-input {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+
+        .array-input input {
+            flex: 1;
+        }
+
+        .array-input button {
+            padding: 10px 15px;
+            background: #ff6b6b;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        .add-item-btn {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            margin-top: 10px;
+        }
+
+        .add-item-btn:hover {
+            background: #45a049;
+        }
+
+        .json-editor {
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+        }
+
+        .alert {
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            display: none;
+        }
+
+        .alert.show {
+            display: block;
+        }
+
+        .alert-success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+
+        .alert-error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #999;
+        }
+
+        .empty-state h3 {
+            margin-bottom: 10px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🎮 Game Configuration</h1>
+            <p>Manage games supported by SafePlayAI</p>
+        </div>
+
+        <div class="tabs">
+            <button class="tab active" data-tab="games">All Games</button>
+            <button class="tab" data-tab="add">Add New Game</button>
+            <button class="tab" data-tab="import">Import/Export</button>
+        </div>
+
+        <div id="alert-container"></div>
+
+        <!-- Games List Tab -->
+        <div class="tab-content active" id="games-tab">
+            <h2 style="margin-bottom: 20px;">Supported Games</h2>
+            <div id="games-list" class="games-list">
+                <div class="empty-state">
+                    <h3>Loading games...</h3>
+                </div>
+            </div>
+        </div>
+
+        <!-- Add Game Tab -->
+        <div class="tab-content" id="add-tab">
+            <h2 style="margin-bottom: 20px;">Add Custom Game</h2>
+            <form id="game-form">
+                <div class="form-section">
+                    <h3>Basic Information</h3>
+                    <div class="form-group">
+                        <label for="game-name">Game Name *</label>
+                        <input type="text" id="game-name" required placeholder="e.g., MyGame.io">
+                        <small>The display name of the game</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="game-key">Game Key *</label>
+                        <input type="text" id="game-key" required placeholder="e.g., mygame" pattern="[a-z0-9_]+">
+                        <small>Unique identifier (lowercase, no spaces, use underscores)</small>
+                    </div>
+                </div>
+
+                <div class="form-section">
+                    <h3>URL Patterns</h3>
+                    <div id="url-patterns-list"></div>
+                    <button type="button" class="add-item-btn" id="add-url-pattern">+ Add URL Pattern</button>
+                    <small>URLs or domains where this game is played (e.g., example.com, game.example.com)</small>
+                </div>
+
+                <div class="form-section">
+                    <h3>Chat Container Selectors</h3>
+                    <div id="selectors-list"></div>
+                    <button type="button" class="add-item-btn" id="add-selector">+ Add Selector</button>
+                    <small>CSS selectors to find the chat container (e.g., div.chat, #chat-container)</small>
+                </div>
+
+                <div class="form-section">
+                    <h3>Message Structure</h3>
+                    <div class="form-group">
+                        <label for="message-type">Message Type *</label>
+                        <select id="message-type" required>
+                            <option value="structured">Structured (username and message in separate elements)</option>
+                            <option value="text-based">Text-based (username: message format)</option>
+                            <option value="concatenated-text">Concatenated Text (all text in one element)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="container-tag">Container Tag *</label>
+                        <input type="text" id="container-tag" required placeholder="e.g., div, p, li" value="div">
+                        <small>HTML tag that contains each message</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="message-class">Message Class (Optional)</label>
+                        <input type="text" id="message-class" placeholder="e.g., msg, message">
+                        <small>CSS class name for message elements</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="username-selector">Username Selector (Optional)</label>
+                        <input type="text" id="username-selector" placeholder="e.g., strong, b, span.name">
+                        <small>CSS selector for username element</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="message-selector">Message Selector (Optional)</label>
+                        <input type="text" id="message-selector" placeholder="e.g., span.text, span.message">
+                        <small>CSS selector for message text element</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="separator">Separator (Optional)</label>
+                        <input type="text" id="separator" placeholder="e.g., :" value=":">
+                        <small>Character that separates username from message (for text-based)</small>
+                    </div>
+                </div>
+
+                <div class="form-section">
+                    <h3>System Message Patterns</h3>
+                    <div id="system-patterns-list"></div>
+                    <button type="button" class="add-item-btn" id="add-system-pattern">+ Add Pattern</button>
+                    <small>Keywords/phrases that indicate system messages (e.g., "joined", "left", "kicked")</small>
+                </div>
+
+                <div style="margin-top: 30px; display: flex; gap: 10px;">
+                    <button type="submit" class="btn btn-primary">Save Game</button>
+                    <button type="button" class="btn btn-secondary" id="reset-form">Reset</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Import/Export Tab -->
+        <div class="tab-content" id="import-tab">
+            <h2 style="margin-bottom: 20px;">Import/Export Games</h2>
+            
+            <div class="form-section">
+                <h3>Export Games</h3>
+                <p style="margin-bottom: 15px;">Export your custom game configurations as JSON</p>
+                <button type="button" class="btn btn-primary" id="export-btn">Export Games</button>
+                <textarea id="export-output" class="form-group" style="margin-top: 15px; min-height: 200px;" readonly placeholder="Exported configuration will appear here..."></textarea>
+            </div>
+
+            <div class="form-section">
+                <h3>Import Games</h3>
+                <p style="margin-bottom: 15px;">Import game configurations from JSON</p>
+                <textarea id="import-input" class="form-group json-editor" style="min-height: 200px;" placeholder='{"custom": {"mygame": {...}}}'></textarea>
+                <button type="button" class="btn btn-primary" id="import-btn" style="margin-top: 10px;">Import Games</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="game-config-manager.js"></script>
+    <script src="game-settings.js"></script>
+</body>
+</html>
+
+
+
+
+
