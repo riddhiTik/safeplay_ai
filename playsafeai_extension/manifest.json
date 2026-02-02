@@ -18,13 +18,15 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["content-v2.js"],
+      "js": ["libs/fp.umd.min.js", "fingerprint-init.js", "content-v2.js"],
       "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
     {
       "resources": [
+        "get-visitor-id.js",
+        "libs/fp.umd.min.js",
         "libs/tf.min.js",
         "libs/toxicity.min.js",
         "libs/tesseract.min.js",

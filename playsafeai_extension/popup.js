@@ -17,10 +17,56 @@ let currentUser = null;
 let authToken = null;
 let hasActiveSubscription = false;
 
+// FingerprintJS visitor_id for anonymous users (no login) - load from extension lib (CSP-safe)
+function getFingerprintScriptUrl() {
+    return chrome.runtime.getURL('libs/fp.umd.min.js');
+}
+
+function loadScript(src) {
+    return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.onload = () => resolve();
+        s.onerror = () => reject(new Error('Failed to load ' + src));
+        (document.head || document.documentElement).appendChild(s);
+    });
+}
+
+async function ensureVisitorId() {
+    return new Promise((resolve) => {
+        chrome.storage.local.get(['safeplayai_visitor_id', 'safeplayai_auth_token'], async (r) => {
+            if (r.safeplayai_auth_token) {
+                resolve(r.safeplayai_visitor_id || null);
+                return;
+            }
+            if (r.safeplayai_visitor_id) {
+                resolve(r.safeplayai_visitor_id);
+                return;
+            }
+            try {
+                await loadScript(getFingerprintScriptUrl());
+                const FingerprintJS = window.FingerprintJS || window.Fingerprintjs;
+                if (!FingerprintJS || typeof FingerprintJS.load !== 'function') {
+                    resolve(null);
+                    return;
+                }
+                const fp = await FingerprintJS.load();
+                const result = await fp.get();
+                const visitorId = (result && result.visitorId) ? String(result.visitorId) : null;
+                if (visitorId) {
+                    chrome.storage.local.set({ safeplayai_visitor_id: visitorId });
+                }
+                resolve(visitorId);
+            } catch (e) {
+                console.error('[SafePlayAI Popup] FingerprintJS error:', e);
+                resolve(null);
+            }
+        });
+    });
+}
+
 // Update popup display
 function updateDisplay() {
-    document.getElementById('incidents-count').textContent = currentStats.incidentsToday;
-    document.getElementById('pages-count').textContent = currentStats.pagesScanned;
     
     const statusIndicator = document.getElementById('status-indicator');
     const statusText = document.getElementById('status-text');
@@ -74,95 +120,125 @@ function openSettings() {
     chrome.tabs.create({ url: 'https://riddhiTik.github.io/safeplayai-privacy/' });
 }
 
-// Fetch user-specific stats from Supabase (incidents today, total messages)
+// Fetch user-specific or anonymous stats from Supabase
 async function fetchUserStats() {
-    if (!currentUser || !authToken) {
+    if (currentUser && authToken) {
+        try {
+            const todayStart = new Date();
+            todayStart.setHours(0, 0, 0, 0);
+            const todayIso = todayStart.toISOString();
+            const headers = {
+                'apikey': SUPABASE_ANON_KEY,
+                'Authorization': `Bearer ${authToken}`,
+                'Content-Type': 'application/json',
+                'Prefer': 'count=exact'
+            };
+            const baseUrl = `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${encodeURIComponent(currentUser.id)}`;
+            const [todayRes, totalRes] = await Promise.all([
+                fetch(`${baseUrl}&created_at=gte.${encodeURIComponent(todayIso)}&select=id`, { headers }),
+                fetch(`${baseUrl}&select=id`, { headers })
+            ]);
+            let incidentsToday = 0;
+            let pagesScanned = 0;
+            if (todayRes.ok) {
+                const range = todayRes.headers.get('Content-Range');
+                if (range) { const m = range.match(/\/(\d+)$/); if (m) incidentsToday = parseInt(m[1], 10); }
+            }
+            if (totalRes.ok) {
+                const range = totalRes.headers.get('Content-Range');
+                if (range) { const m = range.match(/\/(\d+)$/); if (m) pagesScanned = parseInt(m[1], 10); }
+            }
+            currentStats = { incidentsToday, pagesScanned, isGamePage: true };
+            updateDisplay();
+        } catch (error) {
+            console.error('[SafePlayAI Popup] Error fetching user stats:', error);
+            currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
+            updateDisplay();
+        }
+        return;
+    }
+    const visitorId = await ensureVisitorId();
+    if (!visitorId) {
         currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
         updateDisplay();
         return;
     }
     try {
-        const todayStart = new Date();
-        todayStart.setHours(0, 0, 0, 0);
-        const todayIso = todayStart.toISOString();
-
-        const headers = {
-            'apikey': SUPABASE_ANON_KEY,
-            'Authorization': `Bearer ${authToken}`,
-            'Content-Type': 'application/json',
-            'Prefer': 'count=exact'
-        };
-        const baseUrl = `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${encodeURIComponent(currentUser.id)}`;
-
-        const [todayRes, totalRes] = await Promise.all([
-            fetch(`${baseUrl}&created_at=gte.${encodeURIComponent(todayIso)}&select=id`, { headers }),
-            fetch(`${baseUrl}&select=id`, { headers })
-        ]);
-
-        let incidentsToday = 0;
-        let pagesScanned = 0;
-        if (todayRes.ok) {
-            const range = todayRes.headers.get('Content-Range');
-            if (range) {
-                const m = range.match(/\/(\d+)$/);
-                if (m) incidentsToday = parseInt(m[1], 10);
-            }
-        }
-        if (totalRes.ok) {
-            const range = totalRes.headers.get('Content-Range');
-            if (range) {
-                const m = range.match(/\/(\d+)$/);
-                if (m) pagesScanned = parseInt(m[1], 10);
-            }
-        }
-
-        currentStats = { incidentsToday, pagesScanned, isGamePage: true };
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY, 'apikey': SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ visitor_id: visitorId })
+        });
+        const json = await res.json().catch(() => ({}));
+        const list = (json.data && Array.isArray(json.data)) ? json.data : [];
+        const now = new Date();
+        const todayLocal = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+        const todayMessages = list.filter(m => {
+          const d = new Date(m.created_at);
+          const md = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+          return md === todayLocal;
+        });
+        currentStats = { incidentsToday: todayMessages.length, pagesScanned: list.length, isGamePage: true };
         updateDisplay();
     } catch (error) {
-        console.error('[SafePlayAI Popup] Error fetching user stats:', error);
+        console.error('[SafePlayAI Popup] Error fetching anonymous stats:', error);
         currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
         updateDisplay();
     }
 }
 
-// Fetch toxic messages by game from Supabase (user-specific when logged in)
+// Fetch toxic messages by game (user when logged in, anonymous by visitor_id)
 async function fetchToxicMessagesByGame() {
-    if (!currentUser || !authToken) {
+    if (currentUser && authToken) {
+        const userId = currentUser.id;
+        try {
+            const response = await fetch(
+                `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${encodeURIComponent(userId)}&select=game_name,user_id`,
+                {
+                    headers: {
+                        'apikey': SUPABASE_ANON_KEY,
+                        'Authorization': `Bearer ${authToken}`,
+                        'Content-Type': 'application/json'
+                    }
+                }
+            );
+            if (!response.ok) {
+                updateToxicMessagesDisplay({});
+                return;
+            }
+            const data = await response.json();
+            const gameCounts = {};
+            const forUser = Array.isArray(data) ? data.filter(msg => msg.user_id === userId) : [];
+            forUser.forEach(msg => {
+                const game = msg.game_name || 'Unknown';
+                gameCounts[game] = (gameCounts[game] || 0) + 1;
+            });
+            updateToxicMessagesDisplay(gameCounts);
+        } catch (error) {
+            updateToxicMessagesDisplay({});
+        }
+        return;
+    }
+    const visitorId = await ensureVisitorId();
+    if (!visitorId) {
         updateToxicMessagesDisplay({});
         return;
     }
-    const userId = currentUser.id;
     try {
-        const response = await fetch(
-            `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${encodeURIComponent(userId)}&select=game_name,user_id`,
-            {
-                headers: {
-                    'apikey': SUPABASE_ANON_KEY,
-                    'Authorization': `Bearer ${authToken}`,
-                    'Content-Type': 'application/json'
-                }
-            }
-        );
-        
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error('[SafePlayAI Popup] Failed to fetch toxic messages:', response.status, errorText);
-            updateToxicMessagesDisplay({});
-            return;
-        }
-        
-        const data = await response.json();
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY, 'apikey': SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ visitor_id: visitorId })
+        });
+        const json = await res.json().catch(() => ({}));
+        const list = (json.data && Array.isArray(json.data)) ? json.data : [];
         const gameCounts = {};
-        // Only count rows that belong to the current user (client-side safeguard)
-        const forUser = Array.isArray(data) ? data.filter(msg => msg.user_id === userId) : [];
-        forUser.forEach(msg => {
+        list.forEach(msg => {
             const game = msg.game_name || 'Unknown';
             gameCounts[game] = (gameCounts[game] || 0) + 1;
         });
-        
         updateToxicMessagesDisplay(gameCounts);
     } catch (error) {
-        console.error('[SafePlayAI Popup] Error fetching toxic messages:', error);
         updateToxicMessagesDisplay({});
     }
 }
@@ -170,30 +246,24 @@ async function fetchToxicMessagesByGame() {
 function updateToxicMessagesDisplay(gameCounts) {
     const section = document.getElementById('toxic-messages-section');
     const gamesList = document.getElementById('games-list');
-    
     if (!section || !gamesList) return;
-    
-    const games = Object.keys(gameCounts);
+
+    section.style.display = 'block';
+    const games = Object.keys(gameCounts || {});
     if (games.length === 0) {
-        section.style.display = 'none';
+        gamesList.innerHTML = '<div class="game-item" style="opacity:0.8;font-size:11px;">No toxic messages by game yet</div>';
         return;
     }
-    
-    section.style.display = 'block';
     gamesList.innerHTML = '';
-    
     games.forEach(game => {
         const gameItem = document.createElement('div');
         gameItem.className = 'game-item';
-        
         const gameName = document.createElement('span');
         gameName.className = 'game-name';
         gameName.textContent = game;
-        
         const badge = document.createElement('span');
         badge.className = 'game-badge';
         badge.textContent = gameCounts[game];
-        
         gameItem.appendChild(gameName);
         gameItem.appendChild(badge);
         gamesList.appendChild(gameItem);
@@ -472,12 +542,11 @@ function updateAuthUI() {
     const userInfo = document.getElementById('user-info');
     const mainContent = document.getElementById('main-content');
     const stripeTestSection = document.getElementById('stripe-test-section');
-    
+    if (mainContent) mainContent.classList.add('active');
     if (currentUser && authToken) {
-        loginForm.classList.remove('active');
-        signupForm.classList.remove('active');
-        userInfo.classList.add('active');
-        mainContent.classList.add('active');
+        if (loginForm) loginForm.classList.remove('active');
+        if (signupForm) signupForm.classList.remove('active');
+        if (userInfo) userInfo.classList.add('active');
         document.getElementById('user-email').textContent = currentUser.email || 'User';
         if (stripeTestSection) stripeTestSection.style.display = 'block';
         updateStripeTestSection();
@@ -485,7 +554,6 @@ function updateAuthUI() {
         if (loginForm) loginForm.classList.add('active');
         if (signupForm) signupForm.classList.remove('active');
         if (userInfo) userInfo.classList.remove('active');
-        if (mainContent) mainContent.classList.remove('active');
         if (stripeTestSection) stripeTestSection.style.display = 'none';
     }
 }
@@ -509,19 +577,18 @@ document.addEventListener('DOMContentLoaded', async function() {
     persistSubscriptionToStorage(hasActiveSubscription);
     updateAuthUI();
 
+    if (!currentUser || !authToken) {
+        await ensureVisitorId();
+    }
     await fetchUserStats();
     fetchToxicMessagesByGame();
     setInterval(function() {
-        if (currentUser && authToken) {
-            fetchUserStats();
-            fetchToxicMessagesByGame();
-        }
+        fetchUserStats();
+        fetchToxicMessagesByGame();
     }, 5000);
     window.addEventListener('focus', function() {
-        if (currentUser && authToken) {
-            fetchUserStats();
-            fetchToxicMessagesByGame();
-        }
+        fetchUserStats();
+        fetchToxicMessagesByGame();
     });
 
     chrome.storage.local.get(['safeplayai_redirected_to_checkout'], function(result) {

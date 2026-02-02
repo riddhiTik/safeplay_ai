@@ -24,6 +24,28 @@ chrome.storage.local.get(['safeplayai_stats'], function(result) {
   }
 });
 
+// Ensure anonymous users have a visitor_id (FingerprintJS may not run in content script; fallback to UUID)
+function ensureAnonymousVisitorId(cb) {
+  chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id'], function(r) {
+    if (r.safeplayai_auth_token || (r.safeplayai_visitor_id && String(r.safeplayai_visitor_id).trim())) {
+      if (cb) cb(r.safeplayai_visitor_id || null);
+      return;
+    }
+    var vid = 'anon_' + crypto.randomUUID();
+    chrome.storage.local.set({ safeplayai_visitor_id: vid }, function() {
+      console.log('[SafePlayAI BG] visitor_id ensured (startup):', vid.substring(0, 16) + '...');
+      if (cb) cb(vid);
+    });
+  });
+}
+
+chrome.runtime.onStartup.addListener(function() {
+  ensureAnonymousVisitorId();
+});
+chrome.runtime.onInstalled.addListener(function() {
+  ensureAnonymousVisitorId();
+});
+
 function saveStats() {
   chrome.storage.local.set({safeplayai_stats: currentStats});
 }
@@ -96,23 +118,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   console.log('[SafePlayAI BG] Message:', message.type);
 
   if (message.type === 'CHECK_ACCESS') {
-    chrome.storage.local.get(['safeplayai_auth_token'], (st) => {
-      const allowed = !!st.safeplayai_auth_token;
+    chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id'], (st) => {
+      const allowed = !!(st.safeplayai_auth_token || (st.safeplayai_visitor_id && String(st.safeplayai_visitor_id).trim()));
       sendResponse({ allowed });
     });
     return true;
   }
 
   if (message.type === 'GROQ_API_CALL') {
-    chrome.storage.local.get(['safeplayai_auth_token'], (st) => {
-      if (!st.safeplayai_auth_token) {
-        sendResponse({ error: true, message: 'Not logged in' });
-        return;
-      }
-      callGroqAPI(message.prompt, message.maxTokens || 50)
-        .then(result => sendResponse(result))
-        .catch(err => sendResponse({ error: true, message: err.message }));
-    });
+    callGroqAPI(message.prompt, message.maxTokens || 50)
+      .then(result => sendResponse(result))
+      .catch(err => sendResponse({ error: true, message: err.message }));
     return true;
   }
 
@@ -140,24 +156,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'SAVE_TOXIC_MESSAGE') {
     const msgPreview = (message.data?.message_content || message.data?.messageText || '').substring(0, 50);
     console.log('[SafePlayAI BG] SAVE_TOXIC_MESSAGE received, message:', msgPreview || '(empty)');
-    chrome.storage.local.get(['safeplayai_auth_token'], (st) => {
-        if (!st.safeplayai_auth_token) {
-        console.log('[SafePlayAI BG] Skipping save & alert: not logged in');
-        sendResponse({ success: false, error: 'Not logged in' });
+    chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id'], (st) => {
+      if (st.safeplayai_auth_token) {
+        saveToxicMessageToSupabase(message.data)
+          .then(result => {
+            console.log('[SafePlayAI BG] Toxic message saved to Supabase, id:', result?.id);
+            sendResponse({ success: true, result });
+            if (result && result.id) {
+              checkAndSendRealtimeAlert(message.data, result).catch(e =>
+                console.error('[SafePlayAI BG] Realtime alert error:', e)
+              );
+            }
+          })
+          .catch(err => {
+            console.error('[SafePlayAI BG] ❌ Error saving to Supabase:', err);
+            sendResponse({ success: false, error: err.message });
+          });
         return;
       }
-      saveToxicMessageToSupabase(message.data)
+      let visitorId = (message.data && message.data.visitor_id && String(message.data.visitor_id).trim()) || (st.safeplayai_visitor_id && String(st.safeplayai_visitor_id).trim()) || null;
+      if (!visitorId) {
+        visitorId = 'anon_' + crypto.randomUUID();
+        chrome.storage.local.set({ safeplayai_visitor_id: visitorId }, function() {
+          console.log('[SafePlayAI BG] Generated visitor_id (FingerprintJS not set):', visitorId.substring(0, 16) + '...');
+          saveToxicMessageAnonymous(visitorId, message.data)
+            .then(result => {
+              console.log('[SafePlayAI BG] Toxic message saved anonymously, id:', result?.id);
+              sendResponse({ success: true, result });
+            })
+            .catch(err => {
+              console.error('[SafePlayAI BG] ❌ Error saving anonymous:', err);
+              sendResponse({ success: false, error: err.message });
+            });
+        });
+        return;
+      }
+      console.log('[SafePlayAI BG] Saving anonymously with visitor_id:', visitorId.substring(0, 12) + '...');
+      saveToxicMessageAnonymous(visitorId, message.data)
         .then(result => {
-          console.log('[SafePlayAI BG] Toxic message saved to Supabase, id:', result?.id);
+          console.log('[SafePlayAI BG] Toxic message saved anonymously, id:', result?.id);
           sendResponse({ success: true, result });
-          if (result && result.id) {
-            checkAndSendRealtimeAlert(message.data, result).catch(e =>
-              console.error('[SafePlayAI BG] Realtime alert error:', e)
-            );
-          }
         })
         .catch(err => {
-          console.error('[SafePlayAI BG] ❌ Error saving to Supabase:', err);
+          console.error('[SafePlayAI BG] ❌ Error saving anonymous:', err);
           sendResponse({ success: false, error: err.message });
         });
     });
@@ -166,6 +207,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   return false;
 });
+
+// Save toxic message for anonymous user via Edge Function (FingerprintJS visitor_id)
+async function saveToxicMessageAnonymous(visitorId, data) {
+  const url = `${CONFIG.SUPABASE_URL}/functions/v1/anonymous-save-toxic-message`;
+  const body = {
+    visitor_id: visitorId,
+    game_name: data.game || 'Unknown',
+    message_text: data.message_content || data.messageText || '',
+    full_message: data.message_content || data.originalText || data.messageText || '',
+    detected_word: data.detected_word || null,
+    detected_category: data.detection_method || data.detected_category || null,
+    url: data.source_url || null,
+    username: data.username || null
+  };
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + CONFIG.SUPABASE_ANON_KEY,
+      'apikey': CONFIG.SUPABASE_ANON_KEY,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`anonymous-save failed: ${response.status} - ${errText}`);
+  }
+  const json = await response.json();
+  return json;
+}
 
 // Save toxic message to Supabase
 async function saveToxicMessageToSupabase(data) {

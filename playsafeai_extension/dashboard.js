@@ -5,6 +5,53 @@ const SUPABASE_ANON_KEY = CONFIG.SUPABASE_ANON_KEY;
 let currentUser = null;
 let authToken = null;
 
+function getFingerprintScriptUrl() {
+    return chrome.runtime.getURL('libs/fp.umd.min.js');
+}
+
+function loadScript(src) {
+    return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.onload = () => resolve();
+        s.onerror = () => reject(new Error('Failed to load ' + src));
+        (document.head || document.documentElement).appendChild(s);
+    });
+}
+
+async function ensureVisitorId() {
+    return new Promise((resolve) => {
+        chrome.storage.local.get(['safeplayai_visitor_id', 'safeplayai_auth_token'], async (r) => {
+            if (r.safeplayai_auth_token) {
+                resolve(r.safeplayai_visitor_id || null);
+                return;
+            }
+            if (r.safeplayai_visitor_id) {
+                resolve(r.safeplayai_visitor_id);
+                return;
+            }
+            try {
+                await loadScript(getFingerprintScriptUrl());
+                const FingerprintJS = window.FingerprintJS || window.Fingerprintjs;
+                if (!FingerprintJS || typeof FingerprintJS.load !== 'function') {
+                    resolve(null);
+                    return;
+                }
+                const fp = await FingerprintJS.load();
+                const result = await fp.get();
+                const visitorId = (result && result.visitorId) ? String(result.visitorId) : null;
+                if (visitorId) {
+                    chrome.storage.local.set({ safeplayai_visitor_id: visitorId });
+                }
+                resolve(visitorId);
+            } catch (e) {
+                console.error('[Dashboard] FingerprintJS error:', e);
+                resolve(null);
+            }
+        });
+    });
+}
+
 // Authentication functions
 async function signUp(email, password) {
     try {
@@ -217,51 +264,35 @@ async function clearAuthState() {
 function updateAuthUI() {
     const authContainer = document.getElementById('auth-container');
     const dashboardContent = document.getElementById('dashboard-content');
-    
-    console.log('[Dashboard] updateAuthUI called:', { 
-        hasUser: !!currentUser, 
-        hasToken: !!authToken,
-        userEmail: currentUser?.email 
-    });
-    
+    const userEmailEl = document.getElementById('user-email');
+    const logoutBtn = document.getElementById('logout-btn');
+
+    dashboardContent.classList.add('active');
+    loadDashboard();
+
     if (currentUser && authToken) {
         authContainer.style.display = 'none';
-        dashboardContent.classList.add('active');
-        const userEmailEl = document.getElementById('user-email');
-        if (userEmailEl) {
-            userEmailEl.textContent = currentUser.email || 'User';
+        if (userEmailEl) userEmailEl.textContent = currentUser.email || 'User';
+        if (logoutBtn) {
+            logoutBtn.textContent = 'Logout';
+            logoutBtn.onclick = () => signOut();
         }
-        loadDashboard();
     } else {
-        authContainer.style.display = 'block';
-        dashboardContent.classList.remove('active');
+        authContainer.style.display = 'none';
+        if (userEmailEl) userEmailEl.textContent = 'This device (anonymous)';
+        if (logoutBtn) {
+            logoutBtn.textContent = 'Sign in';
+            logoutBtn.onclick = () => { authContainer.style.display = 'block'; };
+        }
     }
 }
 
 async function loadDashboard() {
-    if (!authToken || !currentUser) {
-        return;
-    }
-    
-    try {
-        // Fetch toxic messages for the logged-in user
-        // Filter by user_id to show only messages associated with this user
-        const userId = currentUser.id;
-        const response = await fetch(
-            `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${userId}&order=created_at.desc`,
-            {
-                headers: {
-                    'apikey': SUPABASE_ANON_KEY,
-                    'Authorization': `Bearer ${authToken}`,
-                    'Content-Type': 'application/json'
-                }
-            }
-        );
-        
-        if (!response.ok) {
-            console.log('[Dashboard] Filtering by user_id failed, trying without filter');
-            const fallbackResponse = await fetch(
-                `${SUPABASE_URL}/rest/v1/toxic_messages?order=created_at.desc`,
+    if (currentUser && authToken) {
+        try {
+            const userId = currentUser.id;
+            const response = await fetch(
+                `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${userId}&order=created_at.desc`,
                 {
                     headers: {
                         'apikey': SUPABASE_ANON_KEY,
@@ -270,27 +301,54 @@ async function loadDashboard() {
                     }
                 }
             );
-            if (!fallbackResponse.ok) {
-                throw new Error('Failed to fetch data');
+            if (!response.ok) {
+                const fallbackResponse = await fetch(
+                    `${SUPABASE_URL}/rest/v1/toxic_messages?order=created_at.desc`,
+                    {
+                        headers: {
+                            'apikey': SUPABASE_ANON_KEY,
+                            'Authorization': `Bearer ${authToken}`,
+                            'Content-Type': 'application/json'
+                        }
+                    }
+                );
+                if (!fallbackResponse.ok) throw new Error('Failed to fetch data');
+                const allMessages = await fallbackResponse.json();
+                const messages = allMessages.filter(msg => msg.user_id === userId);
+                return processMessages(messages);
             }
-            const allMessages = await fallbackResponse.json();
-            const messages = allMessages.filter(msg => msg.user_id === userId);
-            return processMessages(messages);
+            const allMessages = await response.json();
+            return processMessages(allMessages);
+        } catch (error) {
+            console.error('Error loading dashboard:', error);
+            document.getElementById('games-grid').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
+            document.getElementById('messages-list').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
         }
-        
-        const allMessages = await response.json();
-        return processMessages(allMessages);
+        return;
+    }
+    const visitorId = await ensureVisitorId();
+    if (!visitorId) {
+        document.getElementById('games-grid').innerHTML = '<div class="empty-state">No toxic messages detected yet</div>';
+        document.getElementById('messages-list').innerHTML = '<div class="empty-state">No toxic messages detected yet</div>';
+        return;
+    }
+    try {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
+            method: 'POST',
+            headers: { 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY, 'apikey': SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ visitor_id: visitorId })
+        });
+        const json = await res.json().catch(() => ({}));
+        const messages = (json.data && Array.isArray(json.data)) ? json.data : [];
+        processMessages(messages);
     } catch (error) {
-        console.error('Error loading dashboard:', error);
+        console.error('Error loading anonymous dashboard:', error);
         document.getElementById('games-grid').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
         document.getElementById('messages-list').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
     }
 }
 
 function processMessages(messages) {
-    // Stats and game counts use ALL messages for correct totals
-    const today = new Date().toISOString().split('T')[0];
-    const todayMessages = messages.filter(m => m.created_at?.startsWith(today));
     const gameCounts = {};
     messages.forEach(msg => {
         const game = msg.game_name || 'Unknown';
@@ -298,7 +356,6 @@ function processMessages(messages) {
     });
     
     document.getElementById('total-incidents').textContent = messages.length;
-    document.getElementById('today-incidents').textContent = todayMessages.length;
     document.getElementById('games-count').textContent = Object.keys(gameCounts).length;
     
     const gamesGrid = document.getElementById('games-grid');
@@ -558,11 +615,9 @@ document.addEventListener('DOMContentLoaded', async function() {
     }
 });
 
-// Auto-refresh every 10 seconds if authenticated
+// Auto-refresh every 10 seconds (user or anonymous)
 setInterval(() => {
-    if (authToken && currentUser) {
-        loadDashboard();
-    }
+    loadDashboard();
 }, 10000);
 
 
