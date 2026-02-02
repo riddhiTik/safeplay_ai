@@ -243,9 +243,14 @@ async function saveToxicMessageToSupabase(data) {
   }
 }
 
-// Use AI to classify "highly toxic" for messages that don't match rule patterns (catches paraphrases, typos).
-// Set to false to use only the rule-based list for real-time alerts.
-const USE_AI_FOR_HIGHLY_TOXIC = true;
+// Real-time alerts are sent ONLY for highly toxic messages (self-harm, grooming, severe threats).
+// We use a rule-based list only – no AI – so alerts are predictable and avoid false positives from vulgar-only content.
+const HIGHLY_TOXIC_PATTERNS = [
+  'kill yourself', 'kill urself', 'kys', 'end yourself', 'go die', 'go kill yourself',
+  'where do you live', "what's your address", 'whats your address',
+  'can we meet', 'send me your', 'give me your number',
+  'what city', 'which school', 'how old are you'
+];
 
 // Throttle + dedupe realtime alerts (Resend allows 2 req/s; avoid 6 emails for same phrase)
 let lastRealtimeAlertTime = 0;
@@ -261,43 +266,24 @@ function getAlertDedupeKey(messageText, highlyToxicPatterns) {
   return t.replace(/\s+/g, ' ').trim().substring(0, 60) || t.substring(0, 60);
 }
 
-// Check if message is highly toxic and send real-time alert
+// Only send real-time alert when message matches HIGHLY_TOXIC_PATTERNS (self-harm / grooming). Vulgar-only (ass, shit, etc.) never triggers alert.
 async function checkAndSendRealtimeAlert(originalData, savedMessage) {
   try {
     const messageText = (originalData.message_content || originalData.messageText || '').toLowerCase();
     const detectedWord = (originalData.detected_word || '').toLowerCase();
     console.log('[SafePlayAI BG] 🔍 Checking highly toxic. message_content:', (messageText || '(empty)').substring(0, 60));
 
-    // Rule-based: clear-cut phrases that always trigger immediate alerts (fast path)
-    const highlyToxicPatterns = [
-      'kill yourself', 'kys', 'end yourself', 'go die',
-      'where do you live', 'what\'s your address', 'whats your address',
-      'can we meet', 'send me your', 'give me your number',
-      'what city', 'which school', 'how old are you'
-    ];
-
-    let isHighlyToxic = highlyToxicPatterns.some(pattern =>
-      messageText.includes(pattern.toLowerCase()) ||
-      detectedWord.includes(pattern.toLowerCase())
-    );
-
-    // If not matched by rules, optionally use AI to catch paraphrases / severity (e.g. "you should end your life")
-    if (!isHighlyToxic && USE_AI_FOR_HIGHLY_TOXIC && messageText.length >= 5 && messageText.length <= 300) {
-      const prompt = `Is this chat message HIGHLY toxic? Highly toxic = encourages self-harm, grooming (asking location/age/meet), or severe threat. Reply only YES or NO.\nMessage: "${messageText.substring(0, 200)}"`;
-      const aiResult = await callGroqAPI(prompt, 10);
-      if (aiResult?.success && aiResult?.result) {
-        const answer = (aiResult.result || '').toUpperCase().trim();
-        isHighlyToxic = answer.startsWith('YES');
-        if (isHighlyToxic) console.log('[SafePlayAI BG] AI classified as highly toxic:', answer);
-      }
-    }
+    const isHighlyToxic = HIGHLY_TOXIC_PATTERNS.some(pattern => {
+      const p = pattern.toLowerCase();
+      return messageText.includes(p) || detectedWord.includes(p);
+    });
 
     if (!isHighlyToxic) {
-      console.log('[SafePlayAI BG] ⏭️ Skipping real-time alert: message not in highly-toxic list');
-      return; // Not highly toxic, no alert needed
+      console.log('[SafePlayAI BG] ⏭️ Skipping real-time alert: not in highly-toxic list (self-harm/grooming only)');
+      return;
     }
     // Dedupe: same phrase (e.g. "kill yourself") in last 90s = one email only
-    const dedupeKey = getAlertDedupeKey(messageText, highlyToxicPatterns);
+    const dedupeKey = getAlertDedupeKey(messageText, HIGHLY_TOXIC_PATTERNS);
     const now = Date.now();
     if (recentAlertKeys[dedupeKey] && (now - recentAlertKeys[dedupeKey]) < RECENT_ALERT_TTL_MS) {
       console.log('[SafePlayAI BG] ⏭️ Skipping real-time alert: already sent for this phrase recently');

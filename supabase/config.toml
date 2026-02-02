@@ -1,3 +1,6 @@
+[functions.send-message-alert]
+verify_jwt = false
+
 [functions.stripe-create-checkout]
 verify_jwt = false
 

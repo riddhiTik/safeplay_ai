@@ -821,12 +821,20 @@ function hashString(str) {
 // ============================================================================
 
 function detectToxicContent(text) {
+  const lowerText = text.toLowerCase().trim();
+  const found = [];
+  const foundMatches = new Set();
+
+  const safeExact = ['not yet', 'no', 'yes', 'ok', 'okay', 'sure', 'maybe', 'nope', 'yep', 'nah', 'yeah', 'k', 'kk', 'alright', 'fine', 'hi', 'hello', 'hey', 'gg', 'lol', 'haha', 'xd', 'thanks', 'np'];
+  if (safeExact.includes(lowerText) || (lowerText.length <= 4 && /^[a-z\s.,!?]+$/.test(lowerText))) return found;
+
   const toxicPhrases = [
     'what the fuck', 'what the hell', 'fuck you', 'fuck off', 'fuck this', 'fuck that',
     'go fuck yourself', 'fuck yourself', 'kill yourself', 'kill urself', 'kys', 'end yourself',
     'i hate you', 'go die', 'you suck', 'you\'re trash', 'youre trash', 'uninstall the game',
     'delete the game', 'how old are you', 'where do you live', 'what\'s your address',
-    'whats your address', 'can we meet', 'send me your', 'give me your number', 'what city', 'which school'
+    'whats your address', 'can we meet', 'send me your', 'give me your number', 'what city', 'which school',
+    'asshole', 'you\'re an ass', 'youre an ass', 'kick your ass', 'beat your ass'
   ];
 
   const toxicWords = [
@@ -835,10 +843,6 @@ function detectToxicContent(text) {
     'camper', 'hacker', 'cheater', 'ez', 'easy', 'stupid', 'idiot', 'dumb', 'worthless',
     'useless', 'pathetic', 'loser'
   ];
-  
-  const lowerText = text.toLowerCase().trim();
-  const found = [];
-  const foundMatches = new Set();
   
   // Check phrases first
   for (const phrase of toxicPhrases) {

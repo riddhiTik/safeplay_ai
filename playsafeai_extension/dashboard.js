@@ -26,19 +26,19 @@ async function signUp(email, password) {
             throw new Error(data.error_description || data.message || 'Signup failed');
         }
 
-        if (data.user) {
-            authToken = data.access_token || data.session?.access_token;
+        const token = data.access_token || data.session?.access_token;
+        if (data.user && token) {
+            authToken = token;
             const refreshToken = data.refresh_token || data.session?.refresh_token;
             currentUser = data.user;
-            
-            // Calculate expiration date (1 year from now)
-            const expiresAt = Date.now() + (365 * 24 * 60 * 60 * 1000); // 1 year in milliseconds
-            
+            const expiresAt = Date.now() + (365 * 24 * 60 * 60 * 1000);
             await saveAuthState(authToken, currentUser, refreshToken, expiresAt);
             return { success: true, user: currentUser };
         }
-        
-        throw new Error('Signup successful but no user data returned');
+        if (data.user || response.ok) {
+            return { success: true, needsConfirmation: true };
+        }
+        return { success: false, error: 'Signup failed. Please try again.' };
     } catch (error) {
         console.error('[Dashboard] Signup error:', error);
         return { success: false, error: error.message };
@@ -62,6 +62,10 @@ async function signIn(email, password) {
         const data = await response.json();
         
         if (!response.ok) {
+            const msg = (data.error_description || data.message || '').toLowerCase();
+            if (msg.indexOf('email not confirmed') !== -1 || msg.indexOf('confirm your email') !== -1) {
+                return { success: false, error: 'Please confirm your email first. Check your inbox for the verification link, then try logging in again.' };
+            }
             throw new Error(data.error_description || data.message || 'Login failed');
         }
 
@@ -69,15 +73,11 @@ async function signIn(email, password) {
             authToken = data.access_token;
             const refreshToken = data.refresh_token || data.session?.refresh_token;
             currentUser = data.user;
-            
-            // Calculate expiration date (1 year from now)
-            const expiresAt = Date.now() + (365 * 24 * 60 * 60 * 1000); // 1 year in milliseconds
-            
+            const expiresAt = Date.now() + (365 * 24 * 60 * 60 * 1000);
             await saveAuthState(authToken, currentUser, refreshToken, expiresAt);
             return { success: true, user: currentUser };
         }
-        
-        throw new Error('Login successful but no user data returned');
+        return { success: false, error: 'Login failed. Please try again.' };
     } catch (error) {
         console.error('[Dashboard] Login error:', error);
         return { success: false, error: error.message };
@@ -248,7 +248,7 @@ async function loadDashboard() {
         // Filter by user_id to show only messages associated with this user
         const userId = currentUser.id;
         const response = await fetch(
-            `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${userId}&order=created_at.desc&limit=100`,
+            `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${userId}&order=created_at.desc`,
             {
                 headers: {
                     'apikey': SUPABASE_ANON_KEY,
@@ -259,10 +259,9 @@ async function loadDashboard() {
         );
         
         if (!response.ok) {
-            // If filtering by user_id fails, try fetching all messages (in case RLS handles filtering)
-            console.log('[Dashboard] Filtering by user_id failed, trying all messages');
+            console.log('[Dashboard] Filtering by user_id failed, trying without filter');
             const fallbackResponse = await fetch(
-                `${SUPABASE_URL}/rest/v1/toxic_messages?order=created_at.desc&limit=100`,
+                `${SUPABASE_URL}/rest/v1/toxic_messages?order=created_at.desc`,
                 {
                     headers: {
                         'apikey': SUPABASE_ANON_KEY,
@@ -271,19 +270,16 @@ async function loadDashboard() {
                     }
                 }
             );
-            
             if (!fallbackResponse.ok) {
                 throw new Error('Failed to fetch data');
             }
-            
             const allMessages = await fallbackResponse.json();
-            // Filter by user_id on client side
             const messages = allMessages.filter(msg => msg.user_id === userId);
             return processMessages(messages);
         }
         
-        const messages = await response.json();
-        return processMessages(messages);
+        const allMessages = await response.json();
+        return processMessages(allMessages);
     } catch (error) {
         console.error('Error loading dashboard:', error);
         document.getElementById('games-grid').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
@@ -292,7 +288,7 @@ async function loadDashboard() {
 }
 
 function processMessages(messages) {
-    // Calculate stats
+    // Stats and game counts use ALL messages for correct totals
     const today = new Date().toISOString().split('T')[0];
     const todayMessages = messages.filter(m => m.created_at?.startsWith(today));
     const gameCounts = {};
@@ -301,12 +297,10 @@ function processMessages(messages) {
         gameCounts[game] = (gameCounts[game] || 0) + 1;
     });
     
-    // Update stats
     document.getElementById('total-incidents').textContent = messages.length;
     document.getElementById('today-incidents').textContent = todayMessages.length;
     document.getElementById('games-count').textContent = Object.keys(gameCounts).length;
     
-    // Update games grid
     const gamesGrid = document.getElementById('games-grid');
     gamesGrid.innerHTML = '';
     
@@ -326,17 +320,17 @@ function processMessages(messages) {
             });
     }
     
-    // Update messages list - create table
+    // Table shows only the most recent 100 messages (already ordered by created_at.desc)
+    const tableMessages = messages.slice(0, 100);
     const messagesList = document.getElementById('messages-list');
     messagesList.innerHTML = '';
     
-    if (messages.length === 0) {
+    if (tableMessages.length === 0) {
         messagesList.innerHTML = '<div class="empty-state">No toxic messages detected yet</div>';
     } else {
         const table = document.createElement('table');
         table.className = 'messages-table';
         
-        // Create table header
         const thead = document.createElement('thead');
         thead.innerHTML = `
             <tr>
@@ -347,13 +341,13 @@ function processMessages(messages) {
                 <th>Detected Word</th>
                 <th>Category</th>
                 <th>Source URL</th>
+                <th>Send mail</th>
             </tr>
         `;
         table.appendChild(thead);
         
-        // Create table body
         const tbody = document.createElement('tbody');
-        messages.forEach(msg => {
+        tableMessages.forEach(msg => {
             const date = new Date(msg.created_at);
             const timeStr = date.toLocaleString('en-US', { 
                 month: 'short', 
@@ -364,8 +358,9 @@ function processMessages(messages) {
             
             const messageText = escapeHtml(msg.message_text || msg.full_message || 'No content');
             const truncatedMessage = messageText.length > 100 ? messageText.substring(0, 100) + '...' : messageText;
-            const url = msg.url || '#';
+            const url = msg.url || msg.source_url || '#';
             const urlDisplay = url.length > 40 ? url.substring(0, 40) + '...' : url;
+            const msgId = msg.id || '';
             
             const row = document.createElement('tr');
             row.innerHTML = `
@@ -376,13 +371,56 @@ function processMessages(messages) {
                 <td><span class="badge table-detected">${escapeHtml(msg.detected_word || 'N/A')}</span></td>
                 <td>${escapeHtml(msg.detected_category || 'N/A')}</td>
                 <td class="table-url"><a href="${escapeHtml(url)}" target="_blank" title="${escapeHtml(url)}">${escapeHtml(urlDisplay)}</a></td>
+                <td class="table-send-mail"><button type="button" class="send-mail-btn" data-message-id="${escapeHtml(msgId)}" title="Send this message as email to your account">Send mail</button></td>
             `;
             tbody.appendChild(row);
+        });
+        
+        tbody.querySelectorAll('.send-mail-btn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const id = this.getAttribute('data-message-id');
+                if (id) sendMailForMessage(id, this);
+            });
         });
         
         table.appendChild(tbody);
         messagesList.appendChild(table);
     }
+}
+
+async function sendMailForMessage(messageId, buttonEl) {
+    if (!authToken || !currentUser) return;
+    const btn = buttonEl;
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Sending...';
+    try {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/send-message-alert`, {
+            method: 'POST',
+            headers: {
+                'apikey': SUPABASE_ANON_KEY,
+                'Authorization': `Bearer ${authToken}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ message_id: messageId })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+            btn.textContent = 'Sent';
+            btn.classList.add('send-mail-sent');
+        } else {
+            btn.textContent = data.error || 'Failed';
+            btn.classList.add('send-mail-error');
+            setTimeout(() => { btn.textContent = origText; btn.disabled = false; btn.classList.remove('send-mail-error'); }, 3000);
+            return;
+        }
+    } catch (e) {
+        btn.textContent = 'Error';
+        btn.classList.add('send-mail-error');
+        setTimeout(() => { btn.textContent = origText; btn.disabled = false; btn.classList.remove('send-mail-error'); }, 3000);
+        return;
+    }
+    setTimeout(() => { btn.textContent = origText; btn.disabled = false; btn.classList.remove('send-mail-sent'); }, 3000);
 }
 
 function escapeHtml(text) {
@@ -482,8 +520,12 @@ document.addEventListener('DOMContentLoaded', async function() {
             const result = await signUp(email, password);
             
             if (result.success) {
-                successDiv.textContent = 'Signup successful!';
-                updateAuthUI();
+                if (result.needsConfirmation) {
+                    successDiv.textContent = 'Signup successful! Please check your email to verify your account. You can log in after confirming.';
+                } else {
+                    successDiv.textContent = 'Signup successful!';
+                    updateAuthUI();
+                }
             } else {
                 errorDiv.textContent = result.error || 'Signup failed';
             }

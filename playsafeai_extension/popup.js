@@ -32,10 +32,9 @@ function updateDisplay() {
     statusDetail.textContent = 'Scanning for toxic content...';
 }
 
-// Listen for stats updates from content script
+// Listen for stats updates from content script (only when not logged in; when logged in we show user-specific stats from Supabase)
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    console.log('[SafePlayAI Popup] Received message:', message);
-    if (message.type === 'UPDATE_STATS') {
+    if (message.type === 'UPDATE_STATS' && !currentUser) {
         currentStats = message.data;
         updateDisplay();
     }
@@ -75,16 +74,71 @@ function openSettings() {
     chrome.tabs.create({ url: 'https://riddhiTik.github.io/safeplayai-privacy/' });
 }
 
-// Fetch toxic messages by game from Supabase
-async function fetchToxicMessagesByGame() {
+// Fetch user-specific stats from Supabase (incidents today, total messages)
+async function fetchUserStats() {
+    if (!currentUser || !authToken) {
+        currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
+        updateDisplay();
+        return;
+    }
     try {
-        // Fetch all messages - use actual column name game_name
+        const todayStart = new Date();
+        todayStart.setHours(0, 0, 0, 0);
+        const todayIso = todayStart.toISOString();
+
+        const headers = {
+            'apikey': SUPABASE_ANON_KEY,
+            'Authorization': `Bearer ${authToken}`,
+            'Content-Type': 'application/json',
+            'Prefer': 'count=exact'
+        };
+        const baseUrl = `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${encodeURIComponent(currentUser.id)}`;
+
+        const [todayRes, totalRes] = await Promise.all([
+            fetch(`${baseUrl}&created_at=gte.${encodeURIComponent(todayIso)}&select=id`, { headers }),
+            fetch(`${baseUrl}&select=id`, { headers })
+        ]);
+
+        let incidentsToday = 0;
+        let pagesScanned = 0;
+        if (todayRes.ok) {
+            const range = todayRes.headers.get('Content-Range');
+            if (range) {
+                const m = range.match(/\/(\d+)$/);
+                if (m) incidentsToday = parseInt(m[1], 10);
+            }
+        }
+        if (totalRes.ok) {
+            const range = totalRes.headers.get('Content-Range');
+            if (range) {
+                const m = range.match(/\/(\d+)$/);
+                if (m) pagesScanned = parseInt(m[1], 10);
+            }
+        }
+
+        currentStats = { incidentsToday, pagesScanned, isGamePage: true };
+        updateDisplay();
+    } catch (error) {
+        console.error('[SafePlayAI Popup] Error fetching user stats:', error);
+        currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
+        updateDisplay();
+    }
+}
+
+// Fetch toxic messages by game from Supabase (user-specific when logged in)
+async function fetchToxicMessagesByGame() {
+    if (!currentUser || !authToken) {
+        updateToxicMessagesDisplay({});
+        return;
+    }
+    const userId = currentUser.id;
+    try {
         const response = await fetch(
-            `${SUPABASE_URL}/rest/v1/toxic_messages?select=game_name`,
+            `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${encodeURIComponent(userId)}&select=game_name,user_id`,
             {
                 headers: {
                     'apikey': SUPABASE_ANON_KEY,
-                    'Authorization': `Bearer ${SUPABASE_ANON_KEY}`,
+                    'Authorization': `Bearer ${authToken}`,
                     'Content-Type': 'application/json'
                 }
             }
@@ -93,14 +147,15 @@ async function fetchToxicMessagesByGame() {
         if (!response.ok) {
             const errorText = await response.text();
             console.error('[SafePlayAI Popup] Failed to fetch toxic messages:', response.status, errorText);
+            updateToxicMessagesDisplay({});
             return;
         }
         
         const data = await response.json();
         const gameCounts = {};
-        
-        // Count by game (all messages, not just today)
-        data.forEach(msg => {
+        // Only count rows that belong to the current user (client-side safeguard)
+        const forUser = Array.isArray(data) ? data.filter(msg => msg.user_id === userId) : [];
+        forUser.forEach(msg => {
             const game = msg.game_name || 'Unknown';
             gameCounts[game] = (gameCounts[game] || 0) + 1;
         });
@@ -108,6 +163,7 @@ async function fetchToxicMessagesByGame() {
         updateToxicMessagesDisplay(gameCounts);
     } catch (error) {
         console.error('[SafePlayAI Popup] Error fetching toxic messages:', error);
+        updateToxicMessagesDisplay({});
     }
 }
 
@@ -144,18 +200,8 @@ function updateToxicMessagesDisplay(gameCounts) {
     });
 }
 
-// Initialize display and request stats immediately
+// Initialize display (user-specific stats load after auth in DOMContentLoaded)
 updateDisplay();
-requestStats();
-fetchToxicMessagesByGame();
-
-// Request stats every second to keep popup updated
-setInterval(requestStats, 1000);
-// Refresh toxic messages every 5 seconds
-setInterval(fetchToxicMessagesByGame, 5000);
-
-// Also request stats when popup gains focus
-window.addEventListener('focus', requestStats);
 
 // Authentication functions
 async function signUp(email, password) {
@@ -178,19 +224,19 @@ async function signUp(email, password) {
             throw new Error(data.error_description || data.message || 'Signup failed');
         }
 
-        if (data.user) {
-            authToken = data.access_token || data.session?.access_token;
+        const token = data.access_token || data.session?.access_token;
+        if (data.user && token) {
+            authToken = token;
             const refreshToken = data.refresh_token || data.session?.refresh_token;
             currentUser = data.user;
-            
-            // Calculate expiration date (1 year from now)
-            const expiresAt = Date.now() + (365 * 24 * 60 * 60 * 1000); // 1 year in milliseconds
-            
+            const expiresAt = Date.now() + (365 * 24 * 60 * 60 * 1000);
             await saveAuthState(authToken, currentUser, refreshToken, expiresAt);
             return { success: true, user: currentUser };
         }
-        
-        throw new Error('Signup successful but no user data returned');
+        if (data.user || response.ok) {
+            return { success: true, needsConfirmation: true };
+        }
+        return { success: false, error: 'Signup failed. Please try again.' };
     } catch (error) {
         console.error('[SafePlayAI Popup] Signup error:', error);
         return { success: false, error: error.message };
@@ -214,6 +260,10 @@ async function signIn(email, password) {
         const data = await response.json();
         
         if (!response.ok) {
+            const msg = (data.error_description || data.message || '').toLowerCase();
+            if (msg.indexOf('email not confirmed') !== -1 || msg.indexOf('confirm your email') !== -1) {
+                return { success: false, error: 'Please confirm your email first. Check your inbox for the verification link, then try logging in again.' };
+            }
             throw new Error(data.error_description || data.message || 'Login failed');
         }
 
@@ -221,15 +271,11 @@ async function signIn(email, password) {
             authToken = data.access_token;
             const refreshToken = data.refresh_token || data.session?.refresh_token;
             currentUser = data.user;
-            
-            // Calculate expiration date (1 year from now)
-            const expiresAt = Date.now() + (365 * 24 * 60 * 60 * 1000); // 1 year in milliseconds
-            
+            const expiresAt = Date.now() + (365 * 24 * 60 * 60 * 1000);
             await saveAuthState(authToken, currentUser, refreshToken, expiresAt);
             return { success: true, user: currentUser };
         }
-        
-        throw new Error('Login successful but no user data returned');
+        return { success: false, error: 'Login failed. Please try again.' };
     } catch (error) {
         console.error('[SafePlayAI Popup] Login error:', error);
         return { success: false, error: error.message };
@@ -254,6 +300,9 @@ async function signOut() {
         authToken = null;
         currentUser = null;
         await clearAuthState();
+        currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
+        updateDisplay();
+        updateToxicMessagesDisplay({});
         updateAuthUI();
     }
 }
@@ -460,6 +509,21 @@ document.addEventListener('DOMContentLoaded', async function() {
     persistSubscriptionToStorage(hasActiveSubscription);
     updateAuthUI();
 
+    await fetchUserStats();
+    fetchToxicMessagesByGame();
+    setInterval(function() {
+        if (currentUser && authToken) {
+            fetchUserStats();
+            fetchToxicMessagesByGame();
+        }
+    }, 5000);
+    window.addEventListener('focus', function() {
+        if (currentUser && authToken) {
+            fetchUserStats();
+            fetchToxicMessagesByGame();
+        }
+    });
+
     chrome.storage.local.get(['safeplayai_redirected_to_checkout'], function(result) {
         if (result.safeplayai_redirected_to_checkout) {
             chrome.storage.local.remove('safeplayai_redirected_to_checkout');
@@ -501,6 +565,8 @@ document.addEventListener('DOMContentLoaded', async function() {
             if (result.success) {
                 successDiv.textContent = 'Login successful!';
                 await refreshSubscriptionAndUI();
+                await fetchUserStats();
+                fetchToxicMessagesByGame();
                 setTimeout(() => {
                     errorDiv.textContent = '';
                     successDiv.textContent = '';
@@ -540,12 +606,18 @@ document.addEventListener('DOMContentLoaded', async function() {
             const result = await signUp(email, password);
             
             if (result.success) {
-                successDiv.textContent = 'Signup successful!';
-                await refreshSubscriptionAndUI();
+                if (result.needsConfirmation) {
+                    successDiv.textContent = 'Signup successful! Please check your email to verify your account. You can log in after confirming.';
+                } else {
+                    successDiv.textContent = 'Signup successful!';
+                    await refreshSubscriptionAndUI();
+                    await fetchUserStats();
+                    fetchToxicMessagesByGame();
+                }
                 setTimeout(() => {
                     errorDiv.textContent = '';
                     successDiv.textContent = '';
-                }, 2000);
+                }, result.needsConfirmation ? 8000 : 2000);
             } else {
                 errorDiv.textContent = result.error || 'Signup failed';
             }

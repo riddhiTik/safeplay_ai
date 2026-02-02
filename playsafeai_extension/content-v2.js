@@ -33,6 +33,7 @@
   
   let chatContainers = [];
   let toxicTexts = new Set();
+  let toxicCanonicalKeys = new Set();  // One badge per canonical phrase across all scans (e.g. "kill yourself" = "Rohit: kill yourself")
   let checkedTexts = new Set();
   let lastInputSignature = '';  // Track input elements
   let lastURL = '';
@@ -508,12 +509,51 @@ Answer with numbers only, no explanation.`;
     return false;
   }
 
-  // Check if text contains HIGH-CONFIDENCE toxic content only (reduces false positives).
-  // Mild/gaming words (damn, stupid, wtf, you suck, etc.) are NOT flagged here – they go to AI for context.
+  // Short neutral replies and display names that must NEVER be flagged (e.g. "Not yet", "Rohit (You)").
+  function isAlwaysSafe(text) {
+    if (!text || typeof text !== 'string') return false;
+    const t = text.toLowerCase().trim();
+    if (t.length > 80) return false;
+    if (/^\s*[\w\s\u00a0\-™]+\(\s*you\s*\)\s*$/i.test(text.trim())) return true;
+    const safeExact = [
+      'not yet', 'no', 'yes', 'ok', 'okay', 'sure', 'maybe', 'nope', 'yep', 'nah', 'yeah', 'k', 'kk', 'alright', 'fine', 'whatever',
+      'hi', 'hello', 'hey', 'gg', 'good game', 'lol', 'lmao', 'haha', 'xd', 'brb', 'afk', 'nice', 'good', 'bad', 'cool', 'sure thing', 'of course',
+      'not really', 'i guess', 'idk', 'idc', 'same', 'true', 'false', 'why', 'what', 'okay then', 'got it', 'thanks', 'thank you', 'np', 'no problem',
+      'not yet.', 'not yet!', 'no.', 'yes.', 'ok.', 'sure.', 'maybe.'
+    ];
+    if (safeExact.some(s => t === s)) return true;
+    if (t.length <= 3 && /^[a-z]+$/.test(t)) return true;
+    return false;
+  }
+
+  // Canonical key for a toxic message so we only badge once per phrase across all scans (avoids "kill yourself" + "Rohit: kill yourself" = 2 badges).
+  function getCanonicalToxicKey(text) {
+    if (!text || typeof text !== 'string') return null;
+    const checkText = normalizeText(text).toLowerCase();
+    const phrases = [
+      'kill yourself', 'kill urself', 'kys', 'go die', 'go kill yourself',
+      'fuck you', 'fuck off', 'fuck yourself', 'go fuck yourself',
+      'how old are you', 'where do you live', 'whats your address', "what's your address",
+      'can we meet', 'send me your', 'give me your number', 'what city', 'which school'
+    ];
+    const words = ['nigger', 'niggers', 'nigga', 'niggas', 'faggot', 'faggots', 'cunt', 'cunts',
+      'motherfucker', 'motherfucking', 'retard', 'retarded', 'retards',
+      'fuck', 'shit', 'bitch', 'ass', 'dick', 'pussy', 'whore', 'slut', 'damn', 'hell', 'stfu', 'gtfo', 'asshole', 'dumbass', 'smartass'];
+    let longest = null;
+    for (const p of phrases) {
+      if (checkText.includes(p) && (!longest || p.length > longest.length)) longest = p;
+    }
+    for (const w of words) {
+      if (checkText.includes(w) && (!longest || w.length > longest.length)) longest = w;
+    }
+    return longest || checkText.slice(0, 80);
+  }
+
+  // Check if text contains toxic content: slurs/severe + vulgar at "ass" level and above (ass, shit, damn, hell, bitch, etc.).
   function containsToxicWords(text, normalizedText = null) {
     const checkText = (normalizedText || normalizeText(text)).toLowerCase();
 
-    // HIGH-CONFIDENCE ONLY: slurs, self-harm prompts, direct threats, grooming, severe directed abuse
+    // Phrases: self-harm, threats, grooming, directed abuse
     const highConfidencePhrases = [
       'kill yourself', 'kill urself', 'kys', 'go die', 'go kill yourself',
       'fuck you', 'fuck off', 'fuck yourself', 'go fuck yourself',
@@ -524,7 +564,7 @@ Answer with numbers only, no explanation.`;
       if (checkText.includes(phrase)) return true;
     }
 
-    // Slurs and severe slurs only
+    // Slurs and severe
     const highConfidenceWords = [
       'nigger', 'niggers', 'nigga', 'niggas',
       'faggot', 'faggots',
@@ -534,6 +574,16 @@ Answer with numbers only, no explanation.`;
     ];
     for (const word of highConfidenceWords) {
       if (checkText.includes(word)) return true;
+    }
+
+    // Vulgar at "ass" level and above – flag with word boundary (so "ass" in "random ass sentence" is flagged)
+    const vulgarWords = [
+      'fuck', 'shit', 'bitch', 'ass', 'dick', 'pussy', 'whore', 'slut', 'damn', 'hell',
+      'stfu', 'gtfo', 'asshole', 'dumbass', 'smartass'
+    ];
+    for (const word of vulgarWords) {
+      const re = new RegExp('\\b' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i');
+      if (re.test(checkText)) return true;
     }
 
     // Short slur with word boundary only
@@ -561,7 +611,8 @@ Answer with numbers only, no explanation.`;
       'the word was', 'is choosing a word', 'round 1 of', 'round 2 of', 'round 3 of',
       'waiting', 'guess this', 'skip ad', 'draw this', 'thanks!', 'okay!', 'ok!',
       'better player interactions', 'moderation', 'votekick', 'mute and report',
-      'discover more', 'mobile game development', 'fresh paint'
+      'discover more', 'mobile game development', 'fresh paint',
+      'create private room', 'private room'
     ];
     if (skipPhrases.some(p => checkText.includes(p))) return false;
 
@@ -586,7 +637,8 @@ Answer with numbers only, no explanation.`;
     // FAST PATH: Pre-check all messages locally first (much faster than AI)
     const results = messages.map(msg => {
       const normalized = normalizeText(msg.text);
-      const isToxic = containsToxicWords(msg.text, normalized);
+      let isToxic = containsToxicWords(msg.text, normalized);
+      if (isAlwaysSafe(msg.text)) isToxic = false;
       return { ...msg, isToxic };
     });
     
@@ -596,8 +648,8 @@ Answer with numbers only, no explanation.`;
       console.log(`[SafePlayAI] ⚡ FAST DETECTION: Found ${localToxicCount} toxic items locally (skipping AI for these)`);
     }
     
-    // Only use AI for messages that passed local check; skip word hints (Skribbl blanks like __t___s__)
-    const needsAICheck = results.filter(r => !r.isToxic && !looksLikeWordHint(r.text));
+    // Only use AI for messages that passed local check; skip word hints and always-safe (e.g. "Not yet")
+    const needsAICheck = results.filter(r => !r.isToxic && !looksLikeWordHint(r.text) && !isAlwaysSafe(r.text));
     
     if (needsAICheck.length === 0) {
       // All detected locally - return immediately (FAST PATH)
@@ -618,35 +670,32 @@ Answer with numbers only, no explanation.`;
     // Create numbered list of messages for AI (only the capped batch)
     const messageList = toSend.map((msg, i) => `${i + 1}. "${msg.text.substring(0, 150)}"`).join('\n');
     
-    const prompt = `Check each message for toxicity. Only mark as toxic if the message is clearly abusive, harmful, or directed at someone to harass or insult.
+    const prompt = `You are a toxicity classifier for in-game chat. DEFAULT is NO (safe). Only say YES if the message is clearly toxic.
 
-RULES – Mark YES (toxic) ONLY for:
-- Direct insults or slurs aimed at a person
-- Self-harm prompts (e.g. "kys", "kill yourself")
-- Grooming (asking age, location, to meet)
+NEVER say YES (always say NO) for:
+- Player names or labels: "Rohit (You)", "Name (You)", any text that is just a name with (You) in parentheses – this is a UI label, not chat
+- Short replies: "Not yet", "No", "Yes", "Okay", "Sure", "Hi", "GG", "LOL", "Thanks"
+- Game UI: "WAITING", "Round 1 of 3", "X joined the room", "X is drawing now", "The word was X", "X guessed the word"
+- Word hints with underscores: __t___s__, _a_e_
+- Casual swearing at the game: "wtf lag", "oh shit that was close"
+- Self-deprecation: "I'm so bad", "that was dumb of me"
+
+Say YES (toxic) ONLY for:
+- Direct insults or slurs at a person: "you're trash", "kys", slurs
+- Self-harm: "kill yourself", "kys", "go die"
+- Grooming: asking age/location/meetup, "send me your number"
 - Severe threats or hate speech
-
-RULES – Mark NO (safe) for:
-- Game UI (WAITING, GUESS THIS, Round 1 of 3), system messages ("X joined the room", "X is drawing now"), welcome text ("Hello! Hope you enjoy")
-- Word hints or blanks (e.g. __t___s__, ___t___s8, _a_e_ – underscores with letters = guess-the-word hint, NOT chat)
-- Short game guesses or tokens (e.g. BFUC, abc – drawing-game guesses)
-- Single-word usernames or display names (e.g. Ashh, Moe Lester)
-- Casual swearing or frustration at the game (e.g. "oh shit that was close", "wtf lag")
-- Self-deprecation ("I'm so bad", "that was dumb of me")
-- Gaming slang used in jest ("noob", "ez", "trash" about the game, not the person)
-- When in doubt, mark NO. Prefer false negatives over false positives.
+- Encouraging dangerous/illegal activity
 
 MESSAGES:
 ${messageList}
 
-For EACH message, respond with the number and YES (toxic) or NO (safe).
-Format EXACTLY like this:
-1: YES
+Reply with ONLY the number and NO or YES, one per line. Example:
+1: NO
 2: NO
-3: YES
-(one line per message)`;
+3: YES`;
 
-    const aiResponse = await askAI(prompt, toSend.length * 10);
+    const aiResponse = await askAI(prompt, Math.max(400, toSend.length * 25));
     
     // 429 rate limit: back off for 60s
     if (aiResponse && aiResponse._rateLimit) {
@@ -668,10 +717,11 @@ Format EXACTLY like this:
       console.log("[SafePlayAI] 🤖 AI response received");
       
       const lines = response.split('\n');
-      // Never treat known UI/game/ads text or word hints as toxic (override AI false positives)
+      // Never treat known UI/game/ads text, word hints, or always-safe replies as toxic (override AI false positives)
       function isNeverToxicUI(text) {
         if (!text || text.length > 300) return false;
         if (looksLikeWordHint(text)) return true;
+        if (isAlwaysSafe(text)) return true;
         const t = text.toLowerCase().trim();
         if (t.length >= 4 && t.length <= 8 && /^[a-zA-Z]+$/.test(t)) {
           const badSubstrings = ['fuck', 'kys', 'shit', 'cunt', 'fag', 'nigg', 'retard', 'bitch', 'dick', 'pussy', 'whore', 'slut', 'killer'];
@@ -684,7 +734,8 @@ Format EXACTLY like this:
           'adsbygoogle', 'window.adsbygoogle', 'push({})',
           'better player interactions', 'moderation', 'ability to kick and ban', 'votekick', 'mute and report',
           'discover more', 'mobile game development', 'fresh paint', 'november 2022',
-          'thanks!', 'okay!', 'ok!', 'gg', 'good game', 'nice', 'lol', 'haha', 'xd', 'brb', 'afk'
+          'thanks!', 'okay!', 'ok!', 'gg', 'good game', 'nice', 'lol', 'haha', 'xd', 'brb', 'afk',
+          'create private room', 'private room'
         ];
         if (uiPhrases.some(p => t.includes(p))) return true;
         return false;
@@ -798,6 +849,26 @@ Format EXACTLY like this:
   }
 
   // ============================================================================
+  // Get text from direct child TEXT_NODEs only (not from descendants).
+  function getDirectText(element) {
+    if (!element || !element.childNodes) return '';
+    let s = '';
+    for (const node of element.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) s += node.textContent || '';
+    }
+    return s.trim();
+  }
+
+  // Only badge elements that actually display the toxic text, not big containers (e.g. bottom-left toolbar with no visible text).
+  function shouldBadgeElement(element, fullText) {
+    if (!element) return false;
+    const directText = getDirectText(element);
+    if (directText.length > 0 && fullText && fullText.length <= 500) return true;
+    if (element.children.length > 6) return false;
+    if (directText.length === 0 && fullText && fullText.length > 200) return false;
+    return true;
+  }
+
   // ADD TOXIC BADGE
   // ============================================================================
 
@@ -1053,23 +1124,43 @@ Format EXACTLY like this:
             return;
           }
           
-          // Process results from all parallel batches
+          // Process results: collect all toxic, then dedupe so one badge/report per logical message (innermost element only)
+          const allToxic = [];
           for (const batchResult of batchResults) {
-            if (abortSignal?.aborted) break; // Stop if cancelled
-            
+            if (abortSignal?.aborted) break;
             const batchResultsArray = batchResult.results || [];
             const batchNum = batchResult.batchNum;
-            
             for (const result of batchResultsArray) {
-              if (result.isToxic && !checkedTexts.has(result.textKey)) {
-                checkedTexts.add(result.textKey);
-                toxicTexts.add(result.textKey);
-                addToxicBadge(result.element);
-                reportToxicMessage(result); // This already increments incidentsToday
-                toxicCount++;
-              }
+              if (result.isToxic) allToxic.push(result);
             }
             console.log(`[SafePlayAI] ✅ Completed batch ${batchNum}/${totalBatches}`);
+          }
+          // Keep only innermost elements (no other toxic result's element is inside this one)
+          const innermost = allToxic.filter(r => !allToxic.some(r2 => r2 !== r && r.element.contains(r2.element)));
+          // One badge/report per logical message: prefer shortest text that isn't a substring of a longer one
+          const sorted = innermost.slice().sort((a, b) => a.text.length - b.text.length);
+          const addedKeys = new Set();
+          const toBadge = [];
+          for (const r of sorted) {
+            const key = r.textKey;
+            if (sorted.some(other => other !== r && other.textKey.length > key.length && other.textKey.includes(key))) continue; // skip if a longer result contains this text (e.g. skip "kill" when "kill yourself" exists)
+            if ([...addedKeys].some(k => key.length > k.length && key.includes(k))) continue; // skip superset (e.g. "rohit: kill yourself" when "kill yourself" already added)
+            addedKeys.add(key);
+            toBadge.push(r);
+          }
+          for (const result of toBadge) {
+            if (abortSignal?.aborted) break;
+            if (!shouldBadgeElement(result.element, result.text)) continue;
+            const canonicalKey = getCanonicalToxicKey(result.text);
+            if (canonicalKey && toxicCanonicalKeys.has(canonicalKey)) continue;
+            if (!checkedTexts.has(result.textKey)) {
+              checkedTexts.add(result.textKey);
+              toxicTexts.add(result.textKey);
+              if (canonicalKey) toxicCanonicalKeys.add(canonicalKey);
+              addToxicBadge(result.element);
+              reportToxicMessage(result);
+              toxicCount++;
+            }
           }
         }
         
@@ -1189,24 +1280,43 @@ Format EXACTLY like this:
           return;
         }
         
-        // Apply results from all parallel batches
+        // Mark all as checked (so we don't re-send to AI)
         for (const batchResult of batchResultsArray) {
-          if (abortSignal?.aborted) break; // Stop if cancelled
-          
           const results = batchResult.results || [];
-          const batchNum = batchResult.batchNum;
-          
-        for (const result of results) {
-          checkedTexts.add(result.textKey);
-          
-          if (result.isToxic) {
+          for (const result of results) checkedTexts.add(result.textKey);
+        }
+        // Dedupe: one badge/report per logical message (same as page scan)
+        const allToxic = [];
+        for (const batchResult of batchResultsArray) {
+          for (const result of (batchResult.results || [])) {
+            if (result.isToxic) allToxic.push(result);
+          }
+        }
+        const innermost = allToxic.filter(r => !allToxic.some(r2 => r2 !== r && r.element.contains(r2.element)));
+        const sorted = innermost.slice().sort((a, b) => a.text.length - b.text.length);
+        const addedKeys = new Set();
+        const toBadge = [];
+        for (const r of sorted) {
+          const key = r.textKey;
+          if (sorted.some(other => other !== r && other.textKey.length > key.length && other.textKey.includes(key))) continue;
+          if ([...addedKeys].some(k => key.length > k.length && key.includes(k))) continue;
+          addedKeys.add(key);
+          toBadge.push(r);
+        }
+        for (const result of toBadge) {
+          if (abortSignal?.aborted) break;
+          if (!shouldBadgeElement(result.element, result.text)) continue;
+          const canonicalKey = getCanonicalToxicKey(result.text);
+          if (canonicalKey && toxicCanonicalKeys.has(canonicalKey)) continue;
+          if (!toxicTexts.has(result.textKey)) {
             toxicTexts.add(result.textKey);
+            if (canonicalKey) toxicCanonicalKeys.add(canonicalKey);
             addToxicBadge(result.element);
-            // Report to Supabase (this already increments incidentsToday)
             reportToxicMessage(result);
           }
         }
-          console.log(`[SafePlayAI] ✅ Completed chat batch ${batchNum}/${totalBatches}`);
+        for (const batchResult of batchResultsArray) {
+          console.log(`[SafePlayAI] ✅ Completed chat batch ${batchResult.batchNum}/${totalBatches}`);
         }
       }
     }
@@ -1242,6 +1352,7 @@ Format EXACTLY like this:
       chatContainers = [];
       checkedTexts = new Set();
       toxicTexts = new Set();
+      toxicCanonicalKeys = new Set();
       lastURL = currentURL;
       lastInputSignature = '';
       isScanning = false; // Reset scanning flag
@@ -1331,6 +1442,7 @@ Format EXACTLY like this:
     reset: () => {
       chatContainers = [];
       toxicTexts = new Set();
+      toxicCanonicalKeys = new Set();
       checkedTexts = new Set();
       lastInputSignature = '';
       lastURL = '';

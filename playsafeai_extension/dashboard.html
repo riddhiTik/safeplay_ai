@@ -118,6 +118,7 @@
         
         .messages-table {
             width: 100%;
+            table-layout: fixed;
             border-collapse: collapse;
             background: white;
             box-shadow: 0 2px 4px rgba(0,0,0,0.1);
@@ -139,11 +140,23 @@
             white-space: nowrap;
         }
         
+        .messages-table th:nth-child(1) { width: 10%; }
+        .messages-table th:nth-child(2) { width: 9%; }
+        .messages-table th:nth-child(3) { width: 22%; }
+        .messages-table th:nth-child(4) { width: 8%; }
+        .messages-table th:nth-child(5) { width: 10%; }
+        .messages-table th:nth-child(6) { width: 8%; }
+        .messages-table th:nth-child(7) { width: 13%; }
+        .messages-table th:nth-child(8) { width: 12%; }
+        
         .messages-table td {
             padding: 10px;
             border-bottom: 1px solid #e0e0e0;
             font-size: 13px;
             vertical-align: top;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            min-width: 0;
         }
         
         .messages-table tbody tr {
@@ -164,8 +177,8 @@
         }
         
         .table-message {
-            max-width: 300px;
             word-wrap: break-word;
+            overflow-wrap: break-word;
             line-height: 1.4;
         }
         
@@ -176,10 +189,10 @@
         }
         
         .table-url {
-            max-width: 200px;
             overflow: hidden;
             text-overflow: ellipsis;
-            white-space: nowrap;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
         }
         
         .table-url a {
@@ -193,6 +206,25 @@
         
         .table-username {
             color: #666;
+            white-space: normal;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            word-break: break-word;
+        }
+        
+        .table-game {
+            white-space: normal;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            word-break: break-word;
+        }
+        
+        .messages-table td:nth-child(5),
+        .messages-table td:nth-child(6) {
+            white-space: normal;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            word-break: break-word;
         }
         
         .table-detected {
@@ -208,6 +240,21 @@
             background: #f44336;
             color: white;
         }
+        
+        .table-send-mail { white-space: nowrap; }
+        .send-mail-btn {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        .send-mail-btn:hover:not(:disabled) { background: #5568d3; }
+        .send-mail-btn:disabled { opacity: 0.8; cursor: default; }
+        .send-mail-btn.send-mail-sent { background: #4CAF50; }
+        .send-mail-btn.send-mail-error { background: #f44336; }
         
         .loading {
             text-align: center;

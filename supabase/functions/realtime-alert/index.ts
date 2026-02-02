@@ -7,10 +7,10 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY') || ''
 const FROM_EMAIL = Deno.env.get('FROM_EMAIL') || 'noreply@safeplayai.com'
 
-// Highly toxic words/phrases that trigger immediate alerts
+// Real-time alerts ONLY for highly toxic: self-harm, grooming, severe threats. Vulgar-only (ass, shit, etc.) never triggers.
 const HIGHLY_TOXIC_PATTERNS = [
-  'kill yourself', 'kys', 'end yourself', 'go die',
-  'where do you live', 'what\'s your address', 'whats your address',
+  'kill yourself', 'kill urself', 'kys', 'end yourself', 'go die', 'go kill yourself',
+  'where do you live', "what's your address", 'whats your address',
   'can we meet', 'send me your', 'give me your number',
   'what city', 'which school', 'how old are you'
 ]
@@ -26,15 +26,15 @@ serve(async (req) => {
       )
     }
 
-    // Check if message is highly toxic: trust extension when it sends is_highly_toxic (rule or AI), else use pattern check
+    // Only send alert when highly toxic: trust extension is_highly_toxic (set only when rule-based match), or fallback to same patterns
     let isHighlyToxic = message.is_highly_toxic === true
     if (!isHighlyToxic) {
       const messageText = (message.message_text || message.full_message || '').toLowerCase()
       const detectedWord = (message.detected_word || '').toLowerCase()
-      isHighlyToxic = HIGHLY_TOXIC_PATTERNS.some(pattern =>
-        messageText.includes(pattern.toLowerCase()) ||
-        detectedWord.includes(pattern.toLowerCase())
-      )
+      isHighlyToxic = HIGHLY_TOXIC_PATTERNS.some(pattern => {
+        const p = pattern.toLowerCase()
+        return messageText.includes(p) || detectedWord.includes(p)
+      })
     }
 
     if (!isHighlyToxic) {
@@ -88,16 +88,16 @@ serve(async (req) => {
             <div class="message-box">
               <h3>Detected Message:</h3>
               <p style="font-size: 16px; font-weight: bold; color: #ff4444;">
-                "${escapeHtml(message.message_text || message.full_message || 'No content')}"
+                "${escapeHtml(stripHtml(message.message_text || message.full_message || 'No content'))}"
               </p>
             </div>
 
             <div class="details">
               <h3>Details:</h3>
-              <p><strong>Game/Platform:</strong> ${escapeHtml(message.game_name || 'Unknown')}</p>
-              <p><strong>Detected Word/Phrase:</strong> <span style="color: #ff4444; font-weight: bold;">${escapeHtml(message.detected_word || 'N/A')}</span></p>
-              <p><strong>Category:</strong> ${escapeHtml(message.detected_category || 'N/A')}</p>
-              <p><strong>Username:</strong> ${escapeHtml(message.username || 'Unknown')}</p>
+              <p><strong>Game/Platform:</strong> ${escapeHtml(stripHtml(message.game_name || 'Unknown'))}</p>
+              <p><strong>Detected Word/Phrase:</strong> <span style="color: #ff4444; font-weight: bold;">${escapeHtml(stripHtml(message.detected_word || 'N/A'))}</span></p>
+              <p><strong>Category:</strong> ${escapeHtml(stripHtml(message.detected_category || 'N/A'))}</p>
+              <p><strong>Username:</strong> ${escapeHtml(stripHtml(message.username || 'Unknown'))}</p>
               <p><strong>Time:</strong> ${new Date(message.created_at || new Date()).toLocaleString()}</p>
               <p><strong>Source URL:</strong> <a href="${escapeHtml(message.url || '#')}">${escapeHtml(message.url || 'N/A')}</a></p>
             </div>
@@ -174,7 +174,12 @@ serve(async (req) => {
   }
 })
 
+function stripHtml(text: string): string {
+  return (text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
 function escapeHtml(text: string): string {
+  const t = typeof text === 'string' ? text : ''
   const map: Record<string, string> = {
     '&': '&amp;',
     '<': '&lt;',
@@ -182,5 +187,5 @@ function escapeHtml(text: string): string {
     '"': '&quot;',
     "'": '&#039;',
   }
-  return text.replace(/[&<>"']/g, (m) => map[m])
+  return t.replace(/[&<>"']/g, (m) => map[m])
 }

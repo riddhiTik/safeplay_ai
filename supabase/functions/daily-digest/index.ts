@@ -102,15 +102,15 @@ serve(async (req) => {
 
         // Create email HTML
         const gameList = Array.from(byGame.entries())
-          .map(([game, count]) => `<li><strong>${escapeHtml(game)}</strong>: ${count} toxic message(s)</li>`)
+          .map(([game, count]) => `<li><strong>${escapeHtml(stripHtml(game))}</strong>: ${count} toxic message(s)</li>`)
           .join('')
 
         const messagesList = userMessages.slice(0, 10) // Show top 10
           .map(msg => `
             <tr>
-              <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(msg.game_name || 'Unknown')}</td>
-              <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(msg.message_text?.substring(0, 50) || '')}...</td>
-              <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(msg.detected_word || 'N/A')}</td>
+              <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(stripHtml(msg.game_name || 'Unknown'))}</td>
+              <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(stripHtml((msg.message_text || '').substring(0, 50)))}...</td>
+              <td style="padding: 8px; border-bottom: 1px solid #eee;">${escapeHtml(stripHtml(msg.detected_word || 'N/A'))}</td>
               <td style="padding: 8px; border-bottom: 1px solid #eee;">${new Date(msg.created_at).toLocaleTimeString()}</td>
             </tr>
           `)
@@ -227,7 +227,12 @@ serve(async (req) => {
   }
 })
 
+function stripHtml(text: string): string {
+  return (text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
 function escapeHtml(text: string): string {
+  const t = typeof text === 'string' ? text : ''
   const map: Record<string, string> = {
     '&': '&amp;',
     '<': '&lt;',
@@ -235,5 +240,5 @@ function escapeHtml(text: string): string {
     '"': '&quot;',
     "'": '&#039;',
   }
-  return text.replace(/[&<>"']/g, (m) => map[m])
+  return t.replace(/[&<>"']/g, (m) => map[m])
 }

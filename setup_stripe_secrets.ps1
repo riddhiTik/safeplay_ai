@@ -3,12 +3,13 @@
 # Optional: set env vars then run: $env:STRIPE_SECRET_KEY="sk_test_..."; $env:STRIPE_WEBHOOK_SECRET="whsec_..."; .\setup_stripe_secrets.ps1
 
 $PROJECT_REF = "rfckejeoneliaxzsoffp"
-$STRIPE_PRICE_ID_MONTHLY = "price_1SvbaoRzMjoGkkjCaFP92BkD"
+$STRIPE_PRICE_ID_MONTHLY = "price_1Sw1MRH5lUtKn2Pp1IVxWIHC"
 
 Write-Host "Setting Stripe Supabase Secrets (test mode) via CLI..." -ForegroundColor Cyan
 Write-Host ""
 
 $secretKey = $env:STRIPE_SECRET_KEY
+if (-not $secretKey) { $secretKey = "sk_test_51Sv6qRH5lUtKn2PpZzPZqMdIKq3DpNUYHrCGdKDrukbxLRnmRDWHpppimJE7JqMBxQD9TPZjkxwPi5docHanT4Sk00YHvjMlyZ" }
 if (-not $secretKey) { $secretKey = Read-Host "Paste STRIPE_SECRET_KEY (sk_test_...)" }
 if ($secretKey) {
     supabase secrets set "STRIPE_SECRET_KEY=$secretKey" --project-ref $PROJECT_REF 2>&1 | Out-Null
@@ -16,6 +17,7 @@ if ($secretKey) {
 } else { Write-Host "  STRIPE_SECRET_KEY skipped" -ForegroundColor Yellow }
 
 $webhookSecret = $env:STRIPE_WEBHOOK_SECRET
+if (-not $webhookSecret) { $webhookSecret = "whsec_IcgX8RaAhynMmRWaO8eY98uwas8FlsjE" }
 if (-not $webhookSecret) { $webhookSecret = Read-Host "Paste STRIPE_WEBHOOK_SECRET (whsec_...)" }
 if ($webhookSecret) {
     supabase secrets set "STRIPE_WEBHOOK_SECRET=$webhookSecret" --project-ref $PROJECT_REF 2>&1 | Out-Null
