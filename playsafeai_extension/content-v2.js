@@ -36,6 +36,7 @@
   let chatContainers = [];
   let toxicTexts = new Set();
   let toxicCanonicalKeys = new Set();  // One badge per canonical phrase across all scans (e.g. "kill yourself" = "Rohit: kill yourself")
+  let badgedCanonicalKeys = new Set(); // Canonical keys we've already attached a badge to (prevents two badges for same message)
   let checkedTexts = new Set();
   let lastInputSignature = '';  // Track input elements
   let lastURL = '';
@@ -880,13 +881,11 @@ Reply with ONLY the number and NO or YES, one per line. Example:
     return s.trim();
   }
 
-  // Only badge elements that actually display the toxic text, not big containers (e.g. bottom-left toolbar with no visible text).
+  // Only skip badging for huge containers; allow chat-style elements (e.g. <p> with <b>+spans) so badge stays visible.
   function shouldBadgeElement(element, fullText) {
     if (!element) return false;
-    const directText = getDirectText(element);
-    if (directText.length > 0 && fullText && fullText.length <= 500) return true;
-    if (element.children.length > 6) return false;
-    if (directText.length === 0 && fullText && fullText.length > 200) return false;
+    if (element.children.length > 12) return false;
+    if (fullText && fullText.length > 500) return false;
     return true;
   }
 
@@ -895,6 +894,7 @@ Reply with ONLY the number and NO or YES, one per line. Example:
 
   function addToxicBadge(element) {
     if (!element) return;
+    if (!document.body.contains(element)) return;
     if (element.querySelector('.safeplay-toxic')) return;
     
     const badge = document.createElement('span');
@@ -911,8 +911,17 @@ Reply with ONLY the number and NO or YES, one per line. Example:
       display: inline !important;
     `;
     
-    element.appendChild(badge);
-    console.log("[SafePlayAI] 🏷️ Added TOXIC badge");
+    try {
+      element.appendChild(badge);
+      console.log("[SafePlayAI] 🏷️ Added TOXIC badge");
+    } catch (e) {
+      try {
+        element.parentNode && element.parentNode.insertBefore(badge, element.nextSibling);
+        console.log("[SafePlayAI] 🏷️ Added TOXIC badge (sibling)");
+      } catch (e2) {
+        console.warn("[SafePlayAI] Could not add badge:", e2);
+      }
+    }
   }
 
   // ============================================================================
@@ -951,8 +960,11 @@ Reply with ONLY the number and NO or YES, one per line. Example:
       
       const textKey = text.toLowerCase();
       
-      // Re-apply badge if known toxic
+      // Re-apply badge if known toxic (only one badge per canonical phrase)
       if (toxicTexts.has(textKey)) {
+        const ck = getCanonicalToxicKey(text);
+        if (ck && badgedCanonicalKeys.has(ck)) continue;
+        if (ck) badgedCanonicalKeys.add(ck);
         addToxicBadge(el);
         reapplied++;
         continue;
@@ -1053,7 +1065,7 @@ Reply with ONLY the number and NO or YES, one per line. Example:
         const fullText = (el.textContent || '').trim();
         if (fullText.length >= 3 && fullText.length <= 500 && fullText !== text && el.children.length > 0) {
           const lowerFull = fullText.toLowerCase();
-          if (!skipWordsSet.has(lowerFull) && !processedTexts.has(lowerFull) && !checkedTexts.has(lowerFull) && !isLikelyUIOrKeyboard(fullText)) {
+          if (!skipWordsSet.has(lowerFull) && !processedTexts.has(lowerFull) && !isLikelyUIOrKeyboard(fullText)) {
             processedTexts.add(lowerFull);
             textElements.push({ text: fullText, element: el, textKey: lowerFull });
           }
@@ -1067,8 +1079,8 @@ Reply with ONLY the number and NO or YES, one per line. Example:
         if (skipWordsSet.has(lowerText)) continue;
         if (isLikelyUIOrKeyboard(text)) continue;
         
-        // Skip if already processed
-        if (processedTexts.has(lowerText) || checkedTexts.has(lowerText)) continue;
+        // Skip only if already processed this scan (allow re-collecting known-toxic so we can re-badge when DOM is replaced)
+        if (processedTexts.has(lowerText)) continue;
         
         processedTexts.add(lowerText);
         textElements.push({ 
@@ -1173,15 +1185,18 @@ Reply with ONLY the number and NO or YES, one per line. Example:
             if (abortSignal?.aborted) break;
             if (!shouldBadgeElement(result.element, result.text)) continue;
             const canonicalKey = getCanonicalToxicKey(result.text);
-            if (canonicalKey && toxicCanonicalKeys.has(canonicalKey)) continue;
+            if (canonicalKey && toxicCanonicalKeys.has(canonicalKey) && !checkedTexts.has(result.textKey)) continue;
+            if (canonicalKey && badgedCanonicalKeys.has(canonicalKey)) continue;
             if (!checkedTexts.has(result.textKey)) {
               checkedTexts.add(result.textKey);
               toxicTexts.add(result.textKey);
               if (canonicalKey) toxicCanonicalKeys.add(canonicalKey);
+              if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
               addToxicBadge(result.element);
               reportToxicMessage(result);
               toxicCount++;
             } else if (!result.element.querySelector('.safeplay-toxic')) {
+              if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
               addToxicBadge(result.element);
             }
           }
@@ -1330,13 +1345,16 @@ Reply with ONLY the number and NO or YES, one per line. Example:
           if (abortSignal?.aborted) break;
           if (!shouldBadgeElement(result.element, result.text)) continue;
           const canonicalKey = getCanonicalToxicKey(result.text);
-          if (canonicalKey && toxicCanonicalKeys.has(canonicalKey)) continue;
+          if (canonicalKey && toxicCanonicalKeys.has(canonicalKey) && !toxicTexts.has(result.textKey)) continue;
+          if (canonicalKey && badgedCanonicalKeys.has(canonicalKey)) continue;
           if (!toxicTexts.has(result.textKey)) {
             toxicTexts.add(result.textKey);
             if (canonicalKey) toxicCanonicalKeys.add(canonicalKey);
+            if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
             addToxicBadge(result.element);
             reportToxicMessage(result);
           } else if (!result.element.querySelector('.safeplay-toxic')) {
+            if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
             addToxicBadge(result.element);
           }
         }
@@ -1378,6 +1396,7 @@ Reply with ONLY the number and NO or YES, one per line. Example:
       checkedTexts = new Set();
       toxicTexts = new Set();
       toxicCanonicalKeys = new Set();
+      badgedCanonicalKeys = new Set();
       lastURL = currentURL;
       lastInputSignature = '';
       isScanning = false; // Reset scanning flag
