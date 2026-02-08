@@ -225,7 +225,17 @@
             <button class="button" id="login-btn">Login</button>
             <div class="auth-error" id="login-error"></div>
             <div class="auth-success" id="login-success"></div>
+            <button class="auth-toggle" id="show-forgot-password">Forgot password?</button>
             <button class="auth-toggle" id="show-signup">Don't have an account? Sign up</button>
+        </div>
+        
+        <div id="forgot-form" class="auth-form">
+            <p style="font-size: 11px; opacity: 0.95; margin: 0 0 10px 0; line-height: 1.4;">Enter your email and we'll send a link to reset your password.</p>
+            <input type="email" id="forgot-email" class="auth-input" placeholder="Email" />
+            <button class="button" id="forgot-submit-btn">Send reset link</button>
+            <div class="auth-error" id="forgot-error"></div>
+            <div class="auth-success" id="forgot-success"></div>
+            <button class="auth-toggle" id="show-login-from-forgot">Back to login</button>
         </div>
         
         <div id="signup-form" class="auth-form">

@@ -313,6 +313,28 @@ async function signUp(email, password) {
     }
 }
 
+async function requestPasswordReset(email) {
+    try {
+        const redirectTo = chrome.runtime.getURL('reset-password.html');
+        const response = await fetch(`${SUPABASE_URL}/auth/v1/recover`, {
+            method: 'POST',
+            headers: {
+                'apikey': SUPABASE_ANON_KEY,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ email: email, redirect_to: redirectTo })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.msg || data.error_description || data.message || 'Failed to send reset email');
+        }
+        return { success: true };
+    } catch (error) {
+        console.error('[SafePlayAI Popup] Password reset error:', error);
+        return { success: false, error: error.message };
+    }
+}
+
 async function signIn(email, password) {
     try {
         const response = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
@@ -539,6 +561,7 @@ async function createCheckoutSession() {
 function updateAuthUI() {
     const loginForm = document.getElementById('login-form');
     const signupForm = document.getElementById('signup-form');
+    const forgotForm = document.getElementById('forgot-form');
     const userInfo = document.getElementById('user-info');
     const mainContent = document.getElementById('main-content');
     const stripeTestSection = document.getElementById('stripe-test-section');
@@ -546,6 +569,7 @@ function updateAuthUI() {
     if (currentUser && authToken) {
         if (loginForm) loginForm.classList.remove('active');
         if (signupForm) signupForm.classList.remove('active');
+        if (forgotForm) forgotForm.classList.remove('active');
         if (userInfo) userInfo.classList.add('active');
         document.getElementById('user-email').textContent = currentUser.email || 'User';
         if (stripeTestSection) stripeTestSection.style.display = 'block';
@@ -553,6 +577,7 @@ function updateAuthUI() {
     } else {
         if (loginForm) loginForm.classList.add('active');
         if (signupForm) signupForm.classList.remove('active');
+        if (forgotForm) forgotForm.classList.remove('active');
         if (userInfo) userInfo.classList.remove('active');
         if (stripeTestSection) stripeTestSection.style.display = 'none';
     }
@@ -719,9 +744,55 @@ document.addEventListener('DOMContentLoaded', async function() {
         });
     }
     
+    const showForgotBtn = document.getElementById('show-forgot-password');
+    const showLoginFromForgotBtn = document.getElementById('show-login-from-forgot');
+    const forgotFormEl = document.getElementById('forgot-form');
+    const forgotSubmitBtn = document.getElementById('forgot-submit-btn');
+    
+    if (showForgotBtn && forgotFormEl) {
+        showForgotBtn.addEventListener('click', () => {
+            loginForm.classList.remove('active');
+            signupForm.classList.remove('active');
+            forgotFormEl.classList.add('active');
+        });
+    }
+    
+    if (showLoginFromForgotBtn && forgotFormEl) {
+        showLoginFromForgotBtn.addEventListener('click', () => {
+            forgotFormEl.classList.remove('active');
+            signupForm.classList.remove('active');
+            loginForm.classList.add('active');
+        });
+    }
+    
+    if (forgotSubmitBtn) {
+        forgotSubmitBtn.addEventListener('click', async () => {
+            const email = document.getElementById('forgot-email').value.trim();
+            const errorDiv = document.getElementById('forgot-error');
+            const successDiv = document.getElementById('forgot-success');
+            errorDiv.textContent = '';
+            successDiv.textContent = '';
+            if (!email) {
+                errorDiv.textContent = 'Please enter your email';
+                return;
+            }
+            forgotSubmitBtn.disabled = true;
+            forgotSubmitBtn.textContent = 'Sending...';
+            const result = await requestPasswordReset(email);
+            forgotSubmitBtn.disabled = false;
+            forgotSubmitBtn.textContent = 'Send reset link';
+            if (result.success) {
+                successDiv.textContent = 'Check your email for a link to reset your password.';
+            } else {
+                errorDiv.textContent = result.error || 'Failed to send reset email';
+            }
+        });
+    }
+    
     if (showSignupBtn) {
         showSignupBtn.addEventListener('click', () => {
             loginForm.classList.remove('active');
+            if (forgotFormEl) forgotFormEl.classList.remove('active');
             signupForm.classList.add('active');
         });
     }
@@ -729,6 +800,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     if (showLoginBtn) {
         showLoginBtn.addEventListener('click', () => {
             signupForm.classList.remove('active');
+            if (forgotFormEl) forgotFormEl.classList.remove('active');
             loginForm.classList.add('active');
         });
     }

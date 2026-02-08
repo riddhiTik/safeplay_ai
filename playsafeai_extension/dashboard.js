@@ -2,8 +2,11 @@
 const SUPABASE_URL = CONFIG.SUPABASE_URL;
 const SUPABASE_ANON_KEY = CONFIG.SUPABASE_ANON_KEY;
 
+const CATEGORY_LABELS = ['Sexual content', 'Suicidal', 'Drugs', 'Watch for Predator', 'Porn', 'Violence', 'Hate speech', 'Other', 'Uncategorized'];
+
 let currentUser = null;
 let authToken = null;
+let lastMessages = [];
 
 function getFingerprintScriptUrl() {
     return chrome.runtime.getURL('libs/fp.umd.min.js');
@@ -88,6 +91,28 @@ async function signUp(email, password) {
         return { success: false, error: 'Signup failed. Please try again.' };
     } catch (error) {
         console.error('[Dashboard] Signup error:', error);
+        return { success: false, error: error.message };
+    }
+}
+
+async function requestPasswordReset(email) {
+    try {
+        const redirectTo = chrome.runtime.getURL('reset-password.html');
+        const response = await fetch(`${SUPABASE_URL}/auth/v1/recover`, {
+            method: 'POST',
+            headers: {
+                'apikey': SUPABASE_ANON_KEY,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ email: email, redirect_to: redirectTo })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.msg || data.error_description || data.message || 'Failed to send reset email');
+        }
+        return { success: true };
+    } catch (error) {
+        console.error('[Dashboard] Password reset error:', error);
         return { success: false, error: error.message };
     }
 }
@@ -291,7 +316,7 @@ async function loadDashboard() {
     if (currentUser && authToken) {
         try {
             const userId = currentUser.id;
-            const response = await fetch(
+            const userResponse = await fetch(
                 `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${userId}&order=created_at.desc`,
                 {
                     headers: {
@@ -301,24 +326,32 @@ async function loadDashboard() {
                     }
                 }
             );
-            if (!response.ok) {
-                const fallbackResponse = await fetch(
-                    `${SUPABASE_URL}/rest/v1/toxic_messages?order=created_at.desc`,
-                    {
-                        headers: {
-                            'apikey': SUPABASE_ANON_KEY,
-                            'Authorization': `Bearer ${authToken}`,
-                            'Content-Type': 'application/json'
-                        }
-                    }
-                );
-                if (!fallbackResponse.ok) throw new Error('Failed to fetch data');
-                const allMessages = await fallbackResponse.json();
-                const messages = allMessages.filter(msg => msg.user_id === userId);
-                return processMessages(messages);
+            let messages = [];
+            if (userResponse.ok) {
+                const userRows = await userResponse.json().catch(() => []);
+                messages = Array.isArray(userRows) ? userRows : [];
             }
-            const allMessages = await response.json();
-            return processMessages(allMessages);
+            const visitorId = await ensureVisitorId();
+            if (visitorId) {
+                const edgeRes = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
+                    method: 'POST',
+                    headers: { 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY, 'apikey': SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ visitor_id: visitorId })
+                });
+                if (edgeRes.ok) {
+                    const edgeJson = await edgeRes.json().catch(() => ({}));
+                    const visitorRows = (edgeJson.data && Array.isArray(edgeJson.data)) ? edgeJson.data : [];
+                    const seen = new Set(messages.map(function(m) { return m.id; }));
+                    visitorRows.forEach(function(r) {
+                        if (!seen.has(r.id)) { seen.add(r.id); messages.push(r); }
+                    });
+                    messages.sort(function(a, b) {
+                        return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+                    });
+                }
+            }
+            lastMessages = messages;
+            return processMessages(lastMessages);
         } catch (error) {
             console.error('Error loading dashboard:', error);
             document.getElementById('games-grid').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
@@ -340,7 +373,8 @@ async function loadDashboard() {
         });
         const json = await res.json().catch(() => ({}));
         const messages = (json.data && Array.isArray(json.data)) ? json.data : [];
-        processMessages(messages);
+        lastMessages = messages;
+        processMessages(lastMessages);
     } catch (error) {
         console.error('Error loading anonymous dashboard:', error);
         document.getElementById('games-grid').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
@@ -350,9 +384,12 @@ async function loadDashboard() {
 
 function processMessages(messages) {
     const gameCounts = {};
+    const categoryCounts = {};
     messages.forEach(msg => {
         const game = msg.game_name || 'Unknown';
         gameCounts[game] = (gameCounts[game] || 0) + 1;
+        const cat = (msg.detected_category || '').trim() || 'Uncategorized';
+        categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
     });
     
     document.getElementById('total-incidents').textContent = messages.length;
@@ -377,13 +414,68 @@ function processMessages(messages) {
             });
     }
     
-    // Table shows only the most recent 100 messages (already ordered by created_at.desc)
-    const tableMessages = messages.slice(0, 100);
+    const categoryGrid = document.getElementById('category-grid');
+    if (categoryGrid) {
+        categoryGrid.innerHTML = '';
+        const cats = Object.entries(categoryCounts).sort((a, b) => b[1] - a[1]);
+        if (cats.length === 0) {
+            categoryGrid.innerHTML = '<div class="empty-state">No categories yet</div>';
+        } else {
+            cats.forEach(([cat, count]) => {
+                const card = document.createElement('div');
+                card.className = 'game-card';
+                card.innerHTML = `
+                    <div class="game-name">${escapeHtml(cat)}</div>
+                    <div class="game-count">${count}</div>
+                `;
+                categoryGrid.appendChild(card);
+            });
+        }
+    }
+    
+    const filterSelect = document.getElementById('category-filter-select');
+    if (filterSelect) {
+        const currentVal = filterSelect.value;
+        filterSelect.innerHTML = '<option value="">All categories</option>';
+        Object.keys(categoryCounts).sort().forEach(cat => {
+            const opt = document.createElement('option');
+            opt.value = cat;
+            opt.textContent = cat + ' (' + categoryCounts[cat] + ')';
+            if (cat === currentVal) opt.selected = true;
+            filterSelect.appendChild(opt);
+        });
+    }
+    
+    const selectedCategory = (filterSelect && filterSelect.value) || '';
+    const filtered = selectedCategory
+        ? messages.filter(msg => ((msg.detected_category || '').trim() || 'Uncategorized') === selectedCategory)
+        : messages;
+    renderMessagesTable(filtered.slice(0, 100));
+}
+
+function getCategoryBadgeClass(cat) {
+    const c = (cat || '').trim() || 'Uncategorized';
+    const map = {
+        'Sexual content': 'cat-sexual',
+        'Suicidal': 'cat-suicidal',
+        'Drugs': 'cat-drugs',
+        'Watch for Predator': 'cat-predator',
+        'Porn': 'cat-porn',
+        'Violence': 'cat-violence',
+        'Hate speech': 'cat-hate',
+        'Other': 'cat-other',
+        'Uncategorized': 'cat-uncategorized'
+    };
+    return map[c] || 'cat-uncategorized';
+}
+
+function renderMessagesTable(tableMessages) {
     const messagesList = document.getElementById('messages-list');
+    if (!messagesList) return;
     messagesList.innerHTML = '';
     
     if (tableMessages.length === 0) {
-        messagesList.innerHTML = '<div class="empty-state">No toxic messages detected yet</div>';
+        messagesList.innerHTML = '<div class="empty-state">No toxic messages in this filter</div>';
     } else {
         const table = document.createElement('table');
         table.className = 'messages-table';
@@ -425,8 +517,8 @@ function processMessages(messages) {
                 <td class="table-game">${escapeHtml(msg.game_name || 'Unknown')}</td>
                 <td class="table-message" title="${messageText}">${truncatedMessage}</td>
                 <td class="table-username">${escapeHtml(msg.username || 'Unknown')}</td>
-                <td><span class="badge table-detected">${escapeHtml(msg.detected_word || 'N/A')}</span></td>
-                <td>${escapeHtml(msg.detected_category || 'N/A')}</td>
+                <td><span class="badge table-detected">${escapeHtml((msg.detected_word || msg.message_text || msg.full_message || '').trim() || 'N/A')}</span></td>
+                <td><span class="badge category-badge ${getCategoryBadgeClass(msg.detected_category)}">${escapeHtml((msg.detected_category || '').trim() || 'Uncategorized')}</span></td>
                 <td class="table-url"><a href="${escapeHtml(url)}" target="_blank" title="${escapeHtml(url)}">${escapeHtml(urlDisplay)}</a></td>
                 <td class="table-send-mail"><button type="button" class="send-mail-btn" data-message-id="${escapeHtml(msgId)}" title="Send this message as email to your account">Send mail</button></td>
             `;
@@ -510,14 +602,29 @@ document.addEventListener('DOMContentLoaded', async function() {
     
     updateAuthUI();
     
+    const categoryFilterSelect = document.getElementById('category-filter-select');
+    if (categoryFilterSelect) {
+        categoryFilterSelect.addEventListener('change', function() {
+            const selected = (this.value || '').trim();
+            const filtered = selected
+                ? lastMessages.filter(msg => ((msg.detected_category || '').trim() || 'Uncategorized') === selected)
+                : lastMessages;
+            renderMessagesTable(filtered.slice(0, 100));
+        });
+    }
+    
     // Auth form handlers
     const loginBtn = document.getElementById('login-btn');
     const signupBtn = document.getElementById('signup-btn');
     const logoutBtn = document.getElementById('logout-btn');
     const showSignupBtn = document.getElementById('show-signup');
     const showLoginBtn = document.getElementById('show-login');
-    const loginForm = document.querySelector('#auth-container .auth-form');
+    const loginForm = document.getElementById('login-form');
     const signupForm = document.getElementById('signup-form');
+    const forgotFormEl = document.getElementById('forgot-form');
+    const showForgotBtn = document.getElementById('show-forgot-password');
+    const showLoginFromForgotBtn = document.getElementById('show-login-from-forgot');
+    const forgotSubmitBtn = document.getElementById('forgot-submit-btn');
     
     if (loginBtn) {
         loginBtn.addEventListener('click', async () => {
@@ -598,10 +705,53 @@ document.addEventListener('DOMContentLoaded', async function() {
         });
     }
     
+    if (showForgotBtn && forgotFormEl) {
+        showForgotBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            if (loginForm) loginForm.style.display = 'none';
+            signupForm.style.display = 'none';
+            forgotFormEl.style.display = 'block';
+        });
+    }
+    
+    if (showLoginFromForgotBtn && forgotFormEl) {
+        showLoginFromForgotBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            forgotFormEl.style.display = 'none';
+            signupForm.style.display = 'none';
+            if (loginForm) loginForm.style.display = 'block';
+        });
+    }
+    
+    if (forgotSubmitBtn) {
+        forgotSubmitBtn.addEventListener('click', async () => {
+            const email = document.getElementById('forgot-email').value.trim();
+            const errorDiv = document.getElementById('forgot-error');
+            const successDiv = document.getElementById('forgot-success');
+            errorDiv.textContent = '';
+            successDiv.textContent = '';
+            if (!email) {
+                errorDiv.textContent = 'Please enter your email';
+                return;
+            }
+            forgotSubmitBtn.disabled = true;
+            forgotSubmitBtn.textContent = 'Sending...';
+            const result = await requestPasswordReset(email);
+            forgotSubmitBtn.disabled = false;
+            forgotSubmitBtn.textContent = 'Send reset link';
+            if (result.success) {
+                successDiv.textContent = 'Check your email for a link to reset your password.';
+            } else {
+                errorDiv.textContent = result.error || 'Failed to send reset email';
+            }
+        });
+    }
+    
     if (showSignupBtn) {
         showSignupBtn.addEventListener('click', (e) => {
             e.preventDefault();
-            loginForm.style.display = 'none';
+            if (loginForm) loginForm.style.display = 'none';
+            if (forgotFormEl) forgotFormEl.style.display = 'none';
             signupForm.style.display = 'block';
         });
     }
@@ -610,7 +760,8 @@ document.addEventListener('DOMContentLoaded', async function() {
         showLoginBtn.addEventListener('click', (e) => {
             e.preventDefault();
             signupForm.style.display = 'none';
-            loginForm.style.display = 'block';
+            if (forgotFormEl) forgotFormEl.style.display = 'none';
+            if (loginForm) loginForm.style.display = 'block';
         });
     }
 });

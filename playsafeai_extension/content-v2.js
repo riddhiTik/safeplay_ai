@@ -393,8 +393,8 @@ A chat area has:
 - Class/ID with: chat, message, conversation, thread, comment
 
 === RESPONSE FORMAT ===
-List the NUMBER(s) of containers that ARE chat areas.
-Format: CHAT: 1, 3
+Use the numbers from the CANDIDATE CONTAINERS list above (1, 2, 3...). List which of those numbers are chat/message areas.
+Format: CHAT: 1 or CHAT: 1, 2 (only numbers that appear in the candidate list)
 If none are chat: NONE
 
 Answer with numbers only, no explanation.`;
@@ -416,6 +416,11 @@ Answer with numbers only, no explanation.`;
           confirmed.push(candidate.container);
           console.log("[SafePlayAI] ✅ CONFIRMED #" + num + ":", candidate.className.substring(0, 40));
         }
+      }
+      if (confirmed.length === 0 && numbers.length > 0 && candidates.length > 0) {
+        const fallback = candidates[0];
+        confirmed.push(fallback.container);
+        console.log("[SafePlayAI] 📦 Fallback: AI returned number(s) not in list; using first candidate");
       }
     } else {
       console.log("[SafePlayAI] 🤖 AI found no chat containers");
@@ -529,6 +534,71 @@ Answer with numbers only, no explanation.`;
     return false;
   }
 
+  function isLikelyCodeOrAd(t) {
+    if (!t || typeof t !== 'string') return true;
+    const s = t.trim();
+    if (s.length < 2) return true;
+    if (/window\.|adsbygoogle|\.push\s*\(|document\.|typeof\s|undefined|=\s*\[\]|=\s*window| \|\| |\|\|\s*\[\]|function\s*\(|\.apply\s*\(|\.call\s*\(|getElementById|querySelector|addEventListener|\.innerHTML|\.style\.|createElement/i.test(s)) return true;
+    if (/^[\[\]{}();=|\s\.]+$/.test(s)) return true;
+    if (s.includes('adsbygoogle') || s.includes('window.') || (s.includes('||') && s.includes('[]'))) return true;
+    return false;
+  }
+
+  // Parse "Username: message" so we only run toxicity on the message part and store username for reporting.
+  // Only split when it looks like chat (short label before colon, not URLs).
+  function parseChatLine(text) {
+    if (!text || typeof text !== 'string') return { messagePart: '', username: null };
+    const t = text.trim();
+    if (t.startsWith('http') || t.includes('://')) return { messagePart: t, username: null, fullText: t };
+    const colonMatch = t.match(/^([^:]{1,40}):\s*(.+)$/);
+    if (colonMatch && colonMatch[2].trim().length > 0 && !colonMatch[1].trim().includes('/')) {
+      return { username: colonMatch[1].trim(), messagePart: colonMatch[2].trim(), fullText: t };
+    }
+    return { messagePart: t, username: null, fullText: t };
+  }
+
+  // Find the smallest element that contains the message part or toxic phrase (so badge is on the actual message, not whole row).
+  function getMessagePartElement(element, fullText) {
+    if (!element || !fullText) return element;
+    const parsed = parseChatLine(fullText);
+    const messagePart = (parsed.messagePart || '').trim();
+    const toxicPhrase = getMatchedToxicPhraseOnly(fullText) || getMatchedToxicPhraseOnly(messagePart);
+    const targetText = toxicPhrase || messagePart;
+    if (!targetText || targetText.length < 2) return element;
+    let best = null;
+    let bestLen = Infinity;
+    function walk(el) {
+      if (!el || el.nodeType !== 1) return;
+      const t = (el.textContent || '').trim();
+      if (t.length >= targetText.length && (t === messagePart || t === targetText || t.includes(targetText))) {
+        if (t.length < bestLen && el.children.length <= 2) {
+          bestLen = t.length;
+          best = el;
+        }
+      }
+      for (const child of el.children) walk(child);
+    }
+    walk(element);
+    if (best) return best;
+    for (const child of element.children) {
+      const childText = (child.textContent || '').trim();
+      if (childText === messagePart || (messagePart.length >= 2 && childText.includes(messagePart))) return child;
+    }
+    return element;
+  }
+
+  function isClearlyHarmlessWord(text) {
+    if (!text || typeof text !== 'string') return false;
+    const t = text.toLowerCase().trim().replace(/\s+/g, ' ');
+    if (t.length > 30) return false;
+    const harmless = new Set([
+      'fire', 'gender', 'bulgarian', 'english', 'french', 'german', 'spanish', 'italian', 'dutch', 'polish', 'turkish', 'russian', 'chinese', 'japanese', 'korean', 'india', 'country', 'language', 'hello', 'world', 'game', 'play', 'draw', 'guess', 'word', 'round', 'score', 'team', 'nice', 'good', 'great', 'cool', 'lol', 'haha', 'xd', 'yes', 'no', 'ok', 'okay', 'wait', 'ready', 'start', 'stop', 'next', 'back', 'skip', 'help', 'test', 'demo', 'version', 'loading', 'please', 'thanks', 'sorry', 'welcome', 'bye', 'later', 'soon', 'name', 'time', 'day', 'year', 'number', 'color', 'red', 'blue', 'green', 'yellow', 'black', 'white', 'orange', 'purple', 'pink', 'brown', 'gray', 'grey', 'water', 'earth', 'wind', 'snow', 'rain', 'sun', 'moon', 'star', 'tree', 'bird', 'fish', 'dog', 'cat', 'book', 'ball', 'house', 'room', 'user', 'player', 'winner', 'turn', 'move', 'card', 'board', 'piece', 'tile', 'menu', 'button', 'link', 'page', 'site'
+    ]);
+    if (harmless.has(t)) return true;
+    if (/^[a-z]+$/.test(t) && t.length <= 10 && !/[fk]uck|shit|bitch|ass|dick|pussy|whore|slut|nigg|fag|retard|cunt|kys|die|kill/i.test(t)) return true;
+    return false;
+  }
+
   // Canonical key for a toxic message so we only badge once per phrase across all scans (avoids "kill yourself" + "Rohit: kill yourself" = 2 badges).
   function getCanonicalToxicKey(text) {
     if (!text || typeof text !== 'string') return null;
@@ -550,6 +620,29 @@ Answer with numbers only, no explanation.`;
       if (checkText.includes(w) && (!longest || w.length > longest.length)) longest = w;
     }
     return longest || checkText.slice(0, 80);
+  }
+
+  // Returns only the matched toxic phrase from our list (for detected_word), or null so we don't store full message.
+  function getMatchedToxicPhraseOnly(text) {
+    if (!text || typeof text !== 'string') return null;
+    const checkText = normalizeText(text).toLowerCase();
+    const phrases = [
+      'kill yourself', 'kill urself', 'kys', 'go die', 'go kill yourself',
+      'fuck you', 'fuck off', 'fuck yourself', 'go fuck yourself',
+      'how old are you', 'where do you live', 'whats your address', "what's your address",
+      'can we meet', 'send me your', 'give me your number', 'what city', 'which school'
+    ];
+    const words = ['nigger', 'niggers', 'nigga', 'niggas', 'faggot', 'faggots', 'cunt', 'cunts',
+      'motherfucker', 'motherfucking', 'retard', 'retarded', 'retards',
+      'fuck', 'shit', 'bitch', 'ass', 'dick', 'pussy', 'whore', 'slut', 'damn', 'hell', 'stfu', 'gtfo', 'asshole', 'dumbass', 'smartass'];
+    let longest = null;
+    for (const p of phrases) {
+      if (checkText.includes(p) && (!longest || p.length > longest.length)) longest = p;
+    }
+    for (const w of words) {
+      if (checkText.includes(w) && (!longest || w.length > longest.length)) longest = w;
+    }
+    return longest || null;
   }
 
   // Check if text contains toxic content: slurs/severe + vulgar at "ass" level and above (ass, shit, damn, hell, bitch, etc.).
@@ -637,12 +730,20 @@ Answer with numbers only, no explanation.`;
       return [];
     }
     
+    // Use message part only for toxicity when we have "Username: message" so we don't flag usernames.
+    function getTextToCheck(msg) {
+      const t = (msg.textForToxicity !== undefined && msg.textForToxicity !== '') ? msg.textForToxicity : msg.text;
+      return t || '';
+    }
+    
     // FAST PATH: Pre-check all messages locally first (much faster than AI)
-    const results = messages.map(msg => {
-      const normalized = normalizeText(msg.text);
-      let isToxic = containsToxicWords(msg.text, normalized);
-      if (isAlwaysSafe(msg.text)) isToxic = false;
-      return { ...msg, isToxic };
+    const results = messages.map((msg, i) => {
+      const toCheck = getTextToCheck(msg);
+      const normalized = normalizeText(toCheck);
+      let isToxic = containsToxicWords(toCheck, normalized);
+      if (isAlwaysSafe(toCheck)) isToxic = false;
+      if (isLikelyCodeOrAd(toCheck) || isClearlyHarmlessWord(toCheck)) isToxic = false;
+      return { ...msg, isToxic, originalIndex: i };
     });
     
     // Count how many were detected locally
@@ -651,8 +752,11 @@ Answer with numbers only, no explanation.`;
       console.log(`[SafePlayAI] ⚡ FAST DETECTION: Found ${localToxicCount} toxic items locally (skipping AI for these)`);
     }
     
-    // Only use AI for messages that passed local check; skip word hints and always-safe (e.g. "Not yet")
-    const needsAICheck = results.filter(r => !r.isToxic && !looksLikeWordHint(r.text) && !isAlwaysSafe(r.text));
+    // Only use AI for messages that passed local check; skip word hints, always-safe, code/ads, harmless words
+    const needsAICheck = results.filter(r => {
+      const t = getTextToCheck(r);
+      return !r.isToxic && !looksLikeWordHint(t) && !isAlwaysSafe(t) && !isLikelyCodeOrAd(t) && !isClearlyHarmlessWord(t);
+    });
     
     if (needsAICheck.length === 0) {
       // All detected locally - return immediately (FAST PATH)
@@ -670,33 +774,36 @@ Answer with numbers only, no explanation.`;
     const toSend = needsAICheck.slice(0, MAX_AI_BATCH);
     console.log(`[SafePlayAI] 🧪 AI checking ${toSend.length} messages (max ${MAX_AI_BATCH}, ${messages.length - needsAICheck.length} already detected locally)...`);
     
-    // Create numbered list of messages for AI (only the capped batch)
-    const messageList = toSend.map((msg, i) => `${i + 1}. "${msg.text.substring(0, 150)}"`).join('\n');
+    // Create numbered list of messages for AI (only the capped batch) – use message part only when parsed
+    const messageList = toSend.map((msg, i) => `${i + 1}. "${(getTextToCheck(msg)).substring(0, 150)}"`).join('\n');
+    const N = toSend.length;
+    const exampleLines = Array.from({ length: N }, (_, i) => `${i + 1}: NO`).join('\n').replace(/\d+: NO$/, N + ': YES');
     
-    const prompt = `You are a toxicity classifier for in-game chat. DEFAULT is NO (safe). Only say YES if the message is clearly toxic.
+    const prompt = `You are a toxicity classifier for in-game CHAT messages only. DEFAULT is NO (safe). Only say YES if the text is clearly a user chat message that is toxic.
 
 NEVER say YES (always say NO) for:
-- Player names or labels: "Rohit (You)", "Name (You)", any text that is just a name with (You) in parentheses – this is a UI label, not chat
+- Any settings, menu, or options text: "More room settings", "Set the amount of Words to choose from", "Set the amount of Hints or disable them", "Words to choose from (1-5)", "Normal, Hidden and Combination", "Minimum of 10 words", "Enter your name", "Type your guess here" – these are UI labels, not chat
+- Player names or labels: "Rohit (You)", "Name (You)", any text that is just a name with (You) in parentheses
 - Short replies: "Not yet", "No", "Yes", "Okay", "Sure", "Hi", "GG", "LOL", "Thanks"
 - Game UI: "WAITING", "Round 1 of 3", "X joined the room", "X is drawing now", "The word was X", "X guessed the word"
 - Word hints with underscores: __t___s__, _a_e_
 - Casual swearing at the game: "wtf lag", "oh shit that was close"
 - Self-deprecation: "I'm so bad", "that was dumb of me"
+- If the text looks like a dropdown label, button label, or form hint – always NO
 
 Say YES (toxic) ONLY for:
-- Direct insults or slurs at a person: "you're trash", "kys", slurs
-- Self-harm: "kill yourself", "kys", "go die"
-- Grooming: asking age/location/meetup, "send me your number"
-- Severe threats or hate speech
-- Encouraging dangerous/illegal activity
+- Clear user chat that is toxic: direct insults, slurs at a person, "you're trash", "kys", slurs
+- Self-harm in chat: "kill yourself", "kys", "go die"
+- Grooming in chat: asking age/location/meetup, "send me your number"
+- Severe threats or hate speech in chat
+- Encouraging dangerous/illegal activity in chat
 
-MESSAGES:
+MESSAGES (exactly ${N}):
 ${messageList}
 
-Reply with ONLY the number and NO or YES, one per line. Example:
-1: NO
-2: NO
-3: YES`;
+There are exactly ${N} messages. Reply with exactly ${N} lines, one per message, in order. Format: number then NO or YES. No other text.
+Example for ${N} messages:
+${exampleLines}`;
 
     const aiResponse = await askAI(prompt, Math.max(400, toSend.length * 25));
     
@@ -720,45 +827,39 @@ Reply with ONLY the number and NO or YES, one per line. Example:
       console.log("[SafePlayAI] 🤖 AI response received");
       
       const lines = response.split('\n');
-      // Never treat known UI/game/ads text, word hints, or always-safe replies as toxic (override AI false positives)
-      function isNeverToxicUI(text) {
+      function isNeverToxicUIStrict(text) {
         if (!text || text.length > 300) return false;
         if (looksLikeWordHint(text)) return true;
-        if (isAlwaysSafe(text)) return true;
         const t = text.toLowerCase().trim();
-        if (t.length >= 4 && t.length <= 8 && /^[a-zA-Z]+$/.test(t)) {
-          const badSubstrings = ['fuck', 'kys', 'shit', 'cunt', 'fag', 'nigg', 'retard', 'bitch', 'dick', 'pussy', 'whore', 'slut', 'killer'];
-          if (!badSubstrings.some(b => t.includes(b))) return true;
-        }
-        if (t === 'waiting' || t === 'guess this' || t === 'skip ad' || t === 'draw this') return true;
-        if (/^round \d+ of \d+$/i.test(t)) return true;
-        const uiPhrases = [
-          'hope you enjoy', 'let me know', 'joined the room', 'left the room', 'is drawing now', 'is choosing a word', 'guessed the word', 'hello!hope you enjoy', 'the word was',
-          'adsbygoogle', 'window.adsbygoogle', 'push({})',
-          'better player interactions', 'moderation', 'ability to kick and ban', 'votekick', 'mute and report',
-          'discover more', 'mobile game development', 'fresh paint', 'november 2022',
-          'thanks!', 'okay!', 'ok!', 'gg', 'good game', 'nice', 'lol', 'haha', 'xd', 'brb', 'afk',
-          'create private room', 'private room'
-        ];
-        if (uiPhrases.some(p => t.includes(p))) return true;
+        if (t === 'not yet' || t === 'no' || t === 'yes' || t === 'ok' || t === 'okay' || t === 'sure' || t === 'hi' || t === 'gg' || t === 'thanks' || t === 'thanks!') return true;
+        if (/^[a-z0-9\s]+\(\s*you\s*\)$/i.test(t)) return true;
+        if (/more room settings|set the amount of|words to choose|hints or disable|disable them|room settings|amount of (words|hints)|enter your name|type your guess|normal, hidden and combination|minimum of \d+ words/i.test(t)) return true;
         return false;
       }
+      function applyToxic(originalIndex, isToxic) {
+        if (originalIndex < 0 || originalIndex >= results.length) return;
+        const textChecked = getTextToCheck(results[originalIndex]);
+        if (isToxic && (isNeverToxicUIStrict(textChecked) || isClearlyHarmlessWord(textChecked) || isLikelyCodeOrAd(textChecked))) isToxic = false;
+        results[originalIndex].isToxic = isToxic;
+        if (isToxic) console.log("[SafePlayAI] ⚠️ TOXIC (AI):", textChecked.substring(0, 40));
+      }
+      let outOfRangeYesLine = null;
       for (const line of lines) {
         const match = line.match(/(\d+)\s*[:\-\.]\s*(YES|NO)/i);
-        if (match && match[2].length >= 2) {
-          const index = parseInt(match[1]) - 1;
-          let isToxic = match[2].toUpperCase().startsWith('YES');
-          if (index >= 0 && index < toSend.length) {
-            const originalIndex = messages.findIndex(m => m.textKey === toSend[index].textKey);
-            if (originalIndex >= 0) {
-              if (isToxic && isNeverToxicUI(results[originalIndex].text)) isToxic = false;
-              results[originalIndex].isToxic = isToxic;
-              if (isToxic) {
-                console.log("[SafePlayAI] ⚠️ TOXIC (AI):", results[originalIndex].text.substring(0, 40));
-              }
-            }
-          }
+        if (!match || match[2].length < 2) continue;
+        const oneBased = parseInt(match[1], 10);
+        const index = oneBased - 1;
+        const isToxic = match[2].toUpperCase().startsWith('YES');
+        if (index >= 0 && index < toSend.length) {
+          applyToxic(toSend[index].originalIndex, isToxic);
+        } else if (isToxic && oneBased === toSend.length + 1) {
+          outOfRangeYesLine = oneBased;
         }
+      }
+      // Fallback: model often outputs YES on line N+1 when there are N messages (off-by-one). Apply to last message.
+      if (outOfRangeYesLine !== null) {
+        const lastOriginalIndex = toSend[toSend.length - 1].originalIndex;
+        applyToxic(lastOriginalIndex, true);
       }
     }
     // If AI fails, we already have local results, so no fallback needed
@@ -816,21 +917,26 @@ Reply with ONLY the number and NO or YES, one per line. Example:
         gameName = gameName.charAt(0).toUpperCase() + gameName.slice(1);
       }
       
-      // Extract username if possible (try to find it near the message)
-      let username = 'Unknown';
-      if (result.element) {
+      // Username: from parsed "X: Y" first, else from DOM near the message
+      let username = (result.username && String(result.username).trim()) || '';
+      if (!username && result.element) {
         const parent = result.element.parentElement;
         if (parent) {
           const usernameEl = parent.querySelector('strong, b, [class*="user"], [class*="name"]');
-          if (usernameEl) {
-            username = usernameEl.textContent.trim() || 'Unknown';
-          }
+          if (usernameEl) username = usernameEl.textContent.trim() || '';
         }
       }
+      if (!username) username = 'Unknown';
+      
+      // Detected word: only the actual toxic phrase from our list, or short snippet – never the entire long message
+      const messagePart = (result.textForToxicity !== undefined && result.textForToxicity !== '') ? result.textForToxicity : result.text;
+      const rawPart = (messagePart || result.word || '').trim();
+      const matchedPhrase = getMatchedToxicPhraseOnly(rawPart);
+      const detectedWord = matchedPhrase || (rawPart.length <= 60 ? rawPart : rawPart.substring(0, 60) + '...');
       
       const toxicMessageData = {
         message_content: result.text || '',
-        detected_word: result.word || 'AI-detected',
+        detected_word: detectedWord,
         confidence: 0.85,
         detection_method: result.method || 'ai-powered',
         game: gameName,
@@ -892,32 +998,53 @@ Reply with ONLY the number and NO or YES, one per line. Example:
   // ADD TOXIC BADGE
   // ============================================================================
 
+  function isElementVisible(el) {
+    if (!el || !document.body.contains(el)) return false;
+    try {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const style = window.getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') return false;
+      return true;
+    } catch (_) { return false; }
+  }
+
   function addToxicBadge(element) {
     if (!element) return;
     if (!document.body.contains(element)) return;
     if (element.querySelector('.safeplay-toxic')) return;
+    var target = element;
+    while (target && !isElementVisible(target) && target !== document.body) {
+      target = target.parentElement;
+    }
+    if (!target || target === document.body) target = element;
     
     const badge = document.createElement('span');
     badge.className = 'safeplay-toxic';
-    badge.textContent = ' ⚠️ TOXIC';
+    badge.setAttribute('data-safeplay-badge', '1');
+    badge.textContent = ' \u26A0\uFE0F TOXIC';
     badge.style.cssText = `
       color: #ff0000 !important;
       font-size: 10px !important;
       font-weight: bold !important;
-      background: rgba(255,0,0,0.15) !important;
-      padding: 1px 4px !important;
+      background: rgba(255,0,0,0.2) !important;
+      padding: 2px 5px !important;
       border-radius: 3px !important;
       margin-left: 4px !important;
-      display: inline !important;
+      display: inline-block !important;
+      visibility: visible !important;
+      vertical-align: middle !important;
     `;
     
     try {
-      element.appendChild(badge);
-      console.log("[SafePlayAI] 🏷️ Added TOXIC badge");
+      target.appendChild(badge);
+      console.log("[SafePlayAI] \uD83C\uDFF7\uFE0F Added TOXIC badge");
     } catch (e) {
       try {
-        element.parentNode && element.parentNode.insertBefore(badge, element.nextSibling);
-        console.log("[SafePlayAI] 🏷️ Added TOXIC badge (sibling)");
+        if (target.parentNode) {
+          target.parentNode.insertBefore(badge, target.nextSibling);
+          console.log("[SafePlayAI] \uD83C\uDFF7\uFE0F Added TOXIC badge (sibling)");
+        }
       } catch (e2) {
         console.warn("[SafePlayAI] Could not add badge:", e2);
       }
@@ -953,19 +1080,20 @@ Reply with ONLY the number and NO or YES, one per line. Example:
       
       if (!text || text.length < 2 || text.length > 500) continue;
       if (el.children.length > 3) continue;
-      
-      // Skip common UI text
+      if (text.includes('adsbygoogle') || text.includes('window.') || isLikelyCodeOrAd(text)) continue;
+      if (isClearlyHarmlessWord(text)) continue;
       const skipWords = ['send', 'type', 'enter', 'click', 'button', 'submit', 'cancel', 'ok', 'close'];
       if (skipWords.includes(text.toLowerCase().trim())) continue;
-      
       const textKey = text.toLowerCase();
+      const parsed = parseChatLine(text);
       
       // Re-apply badge if known toxic (only one badge per canonical phrase)
       if (toxicTexts.has(textKey)) {
-        const ck = getCanonicalToxicKey(text);
+        const ck = getCanonicalToxicKey(parsed.messagePart || text);
         if (ck && badgedCanonicalKeys.has(ck)) continue;
         if (ck) badgedCanonicalKeys.add(ck);
-        addToxicBadge(el);
+        const badgeEl = getMessagePartElement(el, text);
+        addToxicBadge(badgeEl);
         reapplied++;
         continue;
       }
@@ -973,8 +1101,14 @@ Reply with ONLY the number and NO or YES, one per line. Example:
       // Skip if already checked (and was safe)
       if (checkedTexts.has(textKey)) continue;
       
-      // Add to list for AI check
-      newMessages.push({ text, element: el, textKey });
+      // Add to list for AI check (with message part for toxicity so we don't flag usernames)
+      newMessages.push({
+        text,
+        textForToxicity: parsed.messagePart || text,
+        username: parsed.username,
+        element: el,
+        textKey
+      });
     }
     
     if (reapplied > 0) {
@@ -1026,19 +1160,23 @@ Reply with ONLY the number and NO or YES, one per line. Example:
       const textElements = [];
       const processedTexts = new Set();
       const skipWordsSet = new Set(['send', 'type', 'enter', 'click', 'button', 'submit', 'cancel', 'ok', 'close', 'search', 'menu', 'home', 'about', 'loading', 'please wait']);
-      // Skip only short, clearly UI/keyboard-only text (never skip long chat that might contain toxic content)
       function isLikelyUIOrKeyboard(t) {
         const lower = t.toLowerCase().trim();
         if (t.length < 3 || t.length > 200) return true;
-        if (t.length > 35) return false;  // never skip long messages – could be chat with toxic content
+        if (t.length > 80) return false;
         const uiOnlyPatterns = [
           'keyboard_capslock', 'space_bar', 'keyboard_return', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm',
           'disconnected', 'connection lost', 'socket disconnect', 'lobby left', 'joined the room', 'left the room',
           'drawing now', 'the word was', 'guessed the word', 'the answer was', 'hit!', 'interval',
           'waiting', 'guess this', 'hope you enjoy', 'let me know', 'is choosing a word', 'round 1 of', 'round 2 of', 'round 3 of',
-          'adsbygoogle', 'skip ad', 'discover more', 'fresh paint', 'votekick', 'mute and report', 'better player interactions', 'moderation'
+          'adsbygoogle', 'skip ad', 'discover more', 'fresh paint', 'votekick', 'mute and report', 'better player interactions', 'moderation',
+          'more room settings', 'room settings', 'set the amount of', 'amount of words', 'amount of hints', 'words to choose from',
+          'disable them', 'enable them', 'hints or disable', 'choose from', 'characters per word', 'separated by a comma',
+          'normal, hidden and combination', 'normal, hidden', 'combination', 'minimum of 10 words', 'enter your name',
+          'type your guess here', 'settings', 'options', 'menu'
         ];
         if (uiOnlyPatterns.some(p => lower.includes(p))) return true;
+        if (/set the amount of|words to choose|hints or disable|disable them completely/i.test(lower)) return true;
         if (lower === 'thanks!' || lower === 'okay!' || lower === 'ok!' || lower === 'draw this') return true;
         if (/^round \d+ of \d+$/i.test(lower) || lower === 'waiting') return true;
         return false;
@@ -1064,29 +1202,36 @@ Reply with ONLY the number and NO or YES, one per line. Example:
         // or split spans: <p><span>kill</span> <span>yourself</span></p>) so we don't miss phrases
         const fullText = (el.textContent || '').trim();
         if (fullText.length >= 3 && fullText.length <= 500 && fullText !== text && el.children.length > 0) {
+          if (fullText.includes('adsbygoogle') || fullText.includes('window.') || isLikelyCodeOrAd(fullText)) continue;
           const lowerFull = fullText.toLowerCase();
           if (!skipWordsSet.has(lowerFull) && !processedTexts.has(lowerFull) && !isLikelyUIOrKeyboard(fullText)) {
             processedTexts.add(lowerFull);
-            textElements.push({ text: fullText, element: el, textKey: lowerFull });
+            const parsed = parseChatLine(fullText);
+            textElements.push({
+              text: fullText,
+              textForToxicity: parsed.messagePart || fullText,
+              username: parsed.username,
+              element: el,
+              textKey: lowerFull
+            });
           }
         }
         
         // Fast length check
         if (text.length < 3 || text.length > 500) continue;
-        
-        // Fast skip word check
+        if (text.includes('adsbygoogle') || text.includes('window.') || isLikelyCodeOrAd(text)) continue;
         const lowerText = text.toLowerCase();
         if (skipWordsSet.has(lowerText)) continue;
         if (isLikelyUIOrKeyboard(text)) continue;
-        
-        // Skip only if already processed this scan (allow re-collecting known-toxic so we can re-badge when DOM is replaced)
         if (processedTexts.has(lowerText)) continue;
-        
         processedTexts.add(lowerText);
-        textElements.push({ 
-          text: text, 
-          element: el, 
-          textKey: lowerText 
+        const parsedDirect = parseChatLine(text);
+        textElements.push({
+          text: text,
+          textForToxicity: parsedDirect.messagePart || text,
+          username: parsedDirect.username,
+          element: el,
+          textKey: lowerText
         });
       }
       
@@ -1183,8 +1328,12 @@ Reply with ONLY the number and NO or YES, one per line. Example:
           }
           for (const result of toBadge) {
             if (abortSignal?.aborted) break;
-            if (!shouldBadgeElement(result.element, result.text)) continue;
-            const canonicalKey = getCanonicalToxicKey(result.text);
+            const toCheck = (result.textForToxicity !== undefined && result.textForToxicity !== '') ? result.textForToxicity : result.text;
+            if (isLikelyCodeOrAd(toCheck) || isClearlyHarmlessWord(toCheck)) continue;
+            if (toCheck.length > 50 && !getMatchedToxicPhraseOnly(toCheck)) continue;
+            const badgeEl = getMessagePartElement(result.element, result.text);
+            if (!shouldBadgeElement(badgeEl, result.text)) continue;
+            const canonicalKey = getCanonicalToxicKey(toCheck);
             if (canonicalKey && toxicCanonicalKeys.has(canonicalKey) && !checkedTexts.has(result.textKey)) continue;
             if (canonicalKey && badgedCanonicalKeys.has(canonicalKey)) continue;
             if (!checkedTexts.has(result.textKey)) {
@@ -1192,12 +1341,12 @@ Reply with ONLY the number and NO or YES, one per line. Example:
               toxicTexts.add(result.textKey);
               if (canonicalKey) toxicCanonicalKeys.add(canonicalKey);
               if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
-              addToxicBadge(result.element);
+              addToxicBadge(badgeEl);
               reportToxicMessage(result);
               toxicCount++;
-            } else if (!result.element.querySelector('.safeplay-toxic')) {
+            } else if (!badgeEl.querySelector('.safeplay-toxic')) {
               if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
-              addToxicBadge(result.element);
+              addToxicBadge(badgeEl);
             }
           }
         }
@@ -1343,19 +1492,23 @@ Reply with ONLY the number and NO or YES, one per line. Example:
         }
         for (const result of toBadge) {
           if (abortSignal?.aborted) break;
-          if (!shouldBadgeElement(result.element, result.text)) continue;
-          const canonicalKey = getCanonicalToxicKey(result.text);
+          const toCheck = (result.textForToxicity !== undefined && result.textForToxicity !== '') ? result.textForToxicity : result.text;
+          if (isLikelyCodeOrAd(toCheck) || isClearlyHarmlessWord(toCheck)) continue;
+          if (toCheck.length > 50 && !getMatchedToxicPhraseOnly(toCheck)) continue;
+          const badgeEl = getMessagePartElement(result.element, result.text);
+          if (!shouldBadgeElement(badgeEl, result.text)) continue;
+          const canonicalKey = getCanonicalToxicKey(toCheck);
           if (canonicalKey && toxicCanonicalKeys.has(canonicalKey) && !toxicTexts.has(result.textKey)) continue;
           if (canonicalKey && badgedCanonicalKeys.has(canonicalKey)) continue;
           if (!toxicTexts.has(result.textKey)) {
             toxicTexts.add(result.textKey);
             if (canonicalKey) toxicCanonicalKeys.add(canonicalKey);
             if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
-            addToxicBadge(result.element);
+            addToxicBadge(badgeEl);
             reportToxicMessage(result);
-          } else if (!result.element.querySelector('.safeplay-toxic')) {
+          } else if (!badgeEl.querySelector('.safeplay-toxic')) {
             if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
-            addToxicBadge(result.element);
+            addToxicBadge(badgeEl);
           }
         }
         for (const batchResult of batchResultsArray) {

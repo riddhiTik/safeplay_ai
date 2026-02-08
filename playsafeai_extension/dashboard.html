@@ -241,6 +241,20 @@
             color: white;
         }
         
+        .category-badge {
+            font-size: 10px;
+            padding: 2px 6px;
+        }
+        .category-badge.cat-sexual { background: #c62828; color: #fff; }
+        .category-badge.cat-suicidal { background: #ad1457; color: #fff; }
+        .category-badge.cat-drugs { background: #6a1b9a; color: #fff; }
+        .category-badge.cat-predator { background: #d84315; color: #fff; }
+        .category-badge.cat-porn { background: #bf360c; color: #fff; }
+        .category-badge.cat-violence { background: #e65100; color: #fff; }
+        .category-badge.cat-hate { background: #b71c1c; color: #fff; }
+        .category-badge.cat-other { background: #757575; color: #fff; }
+        .category-badge.cat-uncategorized { background: #9e9e9e; color: #fff; }
+        
         .table-send-mail { white-space: nowrap; }
         .send-mail-btn {
             background: #667eea;
@@ -351,7 +365,7 @@
 <body>
     <div class="container">
         <div id="auth-container" class="auth-container">
-            <div class="auth-form">
+            <div class="auth-form" id="login-form">
                 <h2 style="color: #667eea; margin-bottom: 20px;">Login to Parent Dashboard</h2>
                 <input type="email" id="login-email" class="auth-input" placeholder="Email" />
                 <input type="password" id="login-password" class="auth-input" placeholder="Password" />
@@ -359,7 +373,20 @@
                 <div class="auth-error" id="login-error"></div>
                 <div class="auth-success" id="login-success"></div>
                 <p style="margin-top: 15px; font-size: 12px; color: #666;">
+                    <a href="#" id="show-forgot-password" style="color: #667eea;">Forgot password?</a>
+                    &nbsp;|&nbsp;
                     Don't have an account? <a href="#" id="show-signup" style="color: #667eea;">Sign up</a>
+                </p>
+            </div>
+            <div class="auth-form" id="forgot-form" style="display: none;">
+                <h2 style="color: #667eea; margin-bottom: 20px;">Reset password</h2>
+                <p style="font-size: 12px; color: #666; margin-bottom: 15px;">Enter your email and we'll send a link to reset your password.</p>
+                <input type="email" id="forgot-email" class="auth-input" placeholder="Email" />
+                <button class="refresh-btn" id="forgot-submit-btn" style="width: 100%;">Send reset link</button>
+                <div class="auth-error" id="forgot-error"></div>
+                <div class="auth-success" id="forgot-success"></div>
+                <p style="margin-top: 15px; font-size: 12px; color: #666;">
+                    <a href="#" id="show-login-from-forgot" style="color: #667eea;">Back to login</a>
                 </p>
             </div>
             <div class="auth-form" id="signup-form" style="display: none;">
@@ -405,6 +432,20 @@
         <div class="section">
             <h2 class="section-title">Toxic Messages by Game</h2>
             <div class="games-grid" id="games-grid">
+                <div class="loading">Loading...</div>
+            </div>
+        </div>
+        
+        <div class="section">
+            <h2 class="section-title">By Category</h2>
+            <p style="font-size: 13px; color: #666; margin-bottom: 12px;">LLM-assigned categories for child safety.</p>
+            <div class="category-filter" style="margin-bottom: 15px;">
+                <label for="category-filter-select" style="margin-right: 8px; font-size: 13px;">Filter:</label>
+                <select id="category-filter-select" class="auth-input" style="max-width: 220px; display: inline-block; padding: 8px 12px;">
+                    <option value="">All categories</option>
+                </select>
+            </div>
+            <div class="games-grid" id="category-grid">
                 <div class="loading">Loading...</div>
             </div>
         </div>

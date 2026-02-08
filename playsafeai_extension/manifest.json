@@ -33,7 +33,9 @@
         "smart-dom-analyzer.js",
         "dashboard.html",
         "stripe-success.html",
-        "stripe-cancel.html"
+        "stripe-cancel.html",
+        "reset-password.html",
+        "email-confirmed.html"
       ],
       "matches": ["<all_urls>"]
     }

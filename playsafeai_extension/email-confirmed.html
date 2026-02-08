@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SafePlayAI - Email confirmed</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #333;
+        }
+        .container {
+            max-width: 440px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            padding: 32px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+        }
+        .header {
+            margin-bottom: 24px;
+            padding-bottom: 16px;
+            border-bottom: 2px solid #667eea;
+        }
+        .header h1 { color: #667eea; font-size: 22px; margin-bottom: 6px; }
+        .header p { color: #666; font-size: 13px; }
+        .auth-input {
+            width: 100%;
+            padding: 10px 12px;
+            margin: 8px 0;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 14px;
+        }
+        .auth-input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+        .auth-error { color: #c00; font-size: 12px; margin: 6px 0; min-height: 18px; }
+        .auth-success { color: #0a0; font-size: 12px; margin: 6px 0; min-height: 18px; }
+        .btn {
+            width: 100%;
+            padding: 12px;
+            margin-top: 12px;
+            background: #667eea;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn:hover { background: #5568d3; }
+        .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+        .link { color: #667eea; font-size: 13px; margin-top: 16px; display: block; }
+        .link:hover { text-decoration: underline; }
+        .state-message { text-align: center; padding: 24px 0; color: #666; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>SafePlayAI</h1>
+            <p id="header-desc"></p>
+        </div>
+        <div id="recovery-form" style="display: none;">
+            <input type="password" id="new-password" class="auth-input" placeholder="New password (min 6 characters)" autocomplete="new-password" />
+            <input type="password" id="confirm-password" class="auth-input" placeholder="Confirm new password" autocomplete="new-password" />
+            <div class="auth-error" id="form-error"></div>
+            <div class="auth-success" id="form-success"></div>
+            <button class="btn" id="submit-btn">Update password</button>
+        </div>
+        <div id="recovery-success" style="display: none;">
+            <div class="state-message">
+                <p style="font-size: 16px; margin-bottom: 12px;">Your password has been updated.</p>
+                <p style="font-size: 13px;">You can close this tab and log in with your new password in the SafePlayAI extension.</p>
+            </div>
+            <a href="#" id="open-extension-recovery" class="link">Open SafePlayAI extension</a>
+        </div>
+        <div id="confirmed-state" style="display: none;">
+            <div class="state-message">
+                <p style="font-size: 16px; margin-bottom: 12px;">Email confirmed.</p>
+                <p style="font-size: 13px;">You can close this tab and log in to the SafePlayAI extension.</p>
+            </div>
+            <a href="#" id="open-extension-confirmed" class="link">Open SafePlayAI extension</a>
+        </div>
+        <div id="invalid-state" style="display: none;">
+            <div class="state-message">
+                <p>This link is invalid or has expired. Try again from the extension.</p>
+            </div>
+        </div>
+    </div>
+    <script src="config.js"></script>
+    <script src="email-confirmed.js"></script>
+</body>
+</html>

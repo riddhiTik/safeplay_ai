@@ -157,48 +157,46 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const msgPreview = (message.data?.message_content || message.data?.messageText || '').substring(0, 50);
     console.log('[SafePlayAI BG] SAVE_TOXIC_MESSAGE received, message:', msgPreview || '(empty)');
     chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id'], (st) => {
-      if (st.safeplayai_auth_token) {
-        saveToxicMessageToSupabase(message.data)
-          .then(result => {
-            console.log('[SafePlayAI BG] Toxic message saved to Supabase, id:', result?.id);
-            sendResponse({ success: true, result });
-            if (result && result.id) {
-              checkAndSendRealtimeAlert(message.data, result).catch(e =>
-                console.error('[SafePlayAI BG] Realtime alert error:', e)
-              );
-            }
-          })
-          .catch(err => {
-            console.error('[SafePlayAI BG] ❌ Error saving to Supabase:', err);
-            sendResponse({ success: false, error: err.message });
-          });
-        return;
-      }
+      const authToken = st.safeplayai_auth_token && String(st.safeplayai_auth_token).trim() || null;
       let visitorId = (message.data && message.data.visitor_id && String(message.data.visitor_id).trim()) || (st.safeplayai_visitor_id && String(st.safeplayai_visitor_id).trim()) || null;
-      if (!visitorId) {
+      if (!authToken && !visitorId) {
         visitorId = 'anon_' + crypto.randomUUID();
         chrome.storage.local.set({ safeplayai_visitor_id: visitorId }, function() {
           console.log('[SafePlayAI BG] Generated visitor_id (FingerprintJS not set):', visitorId.substring(0, 16) + '...');
-          saveToxicMessageAnonymous(visitorId, message.data)
+          saveToxicMessageViaEdge(message.data, { visitorId })
             .then(result => {
-              console.log('[SafePlayAI BG] Toxic message saved anonymously, id:', result?.id);
+              console.log('[SafePlayAI BG] Toxic message saved via edge, id:', result?.id);
               sendResponse({ success: true, result });
+              if (result && result.id) {
+                checkAndSendRealtimeAlert(message.data, result).catch(e =>
+                  console.error('[SafePlayAI BG] Realtime alert error:', e)
+                );
+              }
             })
             .catch(err => {
-              console.error('[SafePlayAI BG] ❌ Error saving anonymous:', err);
+              console.error('[SafePlayAI BG] ❌ Error saving via edge:', err);
               sendResponse({ success: false, error: err.message });
             });
         });
         return;
       }
-      console.log('[SafePlayAI BG] Saving anonymously with visitor_id:', visitorId.substring(0, 12) + '...');
-      saveToxicMessageAnonymous(visitorId, message.data)
+      // When logged in we may have no visitor_id; edge needs one if JWT fails. Ensure we always send one.
+      if (!visitorId) {
+        visitorId = 'anon_' + crypto.randomUUID();
+        chrome.storage.local.set({ safeplayai_visitor_id: visitorId }, function() {});
+      }
+      saveToxicMessageViaEdge(message.data, { visitorId, authToken: authToken || undefined })
         .then(result => {
-          console.log('[SafePlayAI BG] Toxic message saved anonymously, id:', result?.id);
+          console.log('[SafePlayAI BG] Toxic message saved via edge, id:', result?.id);
           sendResponse({ success: true, result });
+          if (result && result.id) {
+            checkAndSendRealtimeAlert(message.data, result).catch(e =>
+              console.error('[SafePlayAI BG] Realtime alert error:', e)
+            );
+          }
         })
         .catch(err => {
-          console.error('[SafePlayAI BG] ❌ Error saving anonymous:', err);
+          console.error('[SafePlayAI BG] ❌ Error saving via edge:', err);
           sendResponse({ success: false, error: err.message });
         });
     });
@@ -208,19 +206,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-// Save toxic message for anonymous user via Edge Function (FingerprintJS visitor_id)
-async function saveToxicMessageAnonymous(visitorId, data) {
+// Save toxic message via Edge Function (anonymous or logged-in). Edge always runs LLM categorization so detected_category is set.
+async function saveToxicMessageViaEdge(data, options) {
+  const { visitorId, authToken } = options || {};
+  if (!visitorId && !authToken) {
+    throw new Error('saveToxicMessageViaEdge: visitorId or authToken required');
+  }
   const url = `${CONFIG.SUPABASE_URL}/functions/v1/anonymous-save-toxic-message`;
   const body = {
-    visitor_id: visitorId,
     game_name: data.game || 'Unknown',
     message_text: data.message_content || data.messageText || '',
     full_message: data.message_content || data.originalText || data.messageText || '',
     detected_word: data.detected_word || null,
-    detected_category: data.detection_method || data.detected_category || null,
     url: data.source_url || null,
     username: data.username || null
   };
+  if (visitorId) body.visitor_id = visitorId;
+  if (authToken) body.access_token = authToken;
   const response = await fetch(url, {
     method: 'POST',
     headers: {
@@ -232,86 +234,10 @@ async function saveToxicMessageAnonymous(visitorId, data) {
   });
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`anonymous-save failed: ${response.status} - ${errText}`);
+    throw new Error(`edge save failed: ${response.status} - ${errText}`);
   }
   const json = await response.json();
   return json;
-}
-
-// Save toxic message to Supabase
-async function saveToxicMessageToSupabase(data) {
-  try {
-    // Get current user from storage if logged in
-    let user = null;
-    try {
-      const storage = await chrome.storage.local.get(['safeplayai_user']);
-      if (storage.safeplayai_user) {
-        user = storage.safeplayai_user;
-      }
-    } catch (e) {
-      console.log('[SafePlayAI BG] Could not get user from storage:', e);
-    }
-    
-    // Map to actual database column names
-    // Actual columns: id, game_name, username, message_text, full_message, 
-    //                 detected_word, detected_category, url, timestamp, created_at, user_id
-    const cleanData = {
-      game_name: data.game || 'Unknown',
-      message_text: data.message_content || data.messageText || '',
-      full_message: data.message_content || data.originalText || data.messageText || ''
-    };
-    
-    // Add optional fields
-    if (data.username) cleanData.username = data.username;
-    if (data.detected_word) cleanData.detected_word = data.detected_word;
-    if (data.detection_method) cleanData.detected_category = data.detection_method;
-    if (data.source_url) cleanData.url = data.source_url;
-    
-    // Add user_id if user is logged in
-    if (user && user.id) {
-      cleanData.user_id = user.id;
-    }
-    
-    // Don't send: id (auto), timestamp (default now()), created_at (default now())
-    // Don't send: confidence (doesn't exist)
-    
-    console.log('[SafePlayAI BG] Sending to Supabase:', JSON.stringify(cleanData, null, 2));
-    
-    // Use user's auth token if available, otherwise use anon key
-    let authToken = CONFIG.SUPABASE_ANON_KEY;
-    try {
-      const storage = await chrome.storage.local.get(['safeplayai_auth_token']);
-      if (storage.safeplayai_auth_token) {
-        authToken = storage.safeplayai_auth_token;
-      }
-    } catch (e) {
-      console.log('[SafePlayAI BG] Using anon key for auth');
-    }
-    
-    const response = await fetch(`${CONFIG.SUPABASE_URL}/rest/v1/toxic_messages`, {
-      method: 'POST',
-      headers: {
-        'apikey': CONFIG.SUPABASE_ANON_KEY,
-        'Authorization': `Bearer ${authToken}`,
-        'Content-Type': 'application/json',
-        'Prefer': 'return=representation'
-      },
-      body: JSON.stringify(cleanData)
-    });
-    
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`Supabase error: ${response.status} - ${errorText}`);
-    }
-    
-    const result = await response.json();
-    // Supabase with Prefer: return=representation returns an array of inserted row(s)
-    const row = Array.isArray(result) ? result[0] : result;
-    return row || result;
-  } catch (error) {
-    console.error('[SafePlayAI BG] Error saving to Supabase:', error);
-    throw error;
-  }
 }
 
 // Real-time alerts are sent ONLY for highly toxic messages (self-harm, grooming, severe threats).
@@ -398,7 +324,6 @@ async function checkAndSendRealtimeAlert(originalData, savedMessage) {
       full_message: originalData.message_content || originalData.originalText || originalData.messageText || '',
       game_name: originalData.game || 'Unknown',
       detected_word: originalData.detected_word || '',
-      detected_category: originalData.detection_method || '',
       username: originalData.username || 'Unknown',
       url: originalData.source_url || ''
     };
