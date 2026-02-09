@@ -1,6 +1,6 @@
-// Supabase Edge Function: Create Stripe Checkout Session for monthly subscription
-// Uses direct fetch to Stripe API to avoid Deno runMicrotasks / Stripe SDK issues.
-// Requires: STRIPE_SECRET_KEY, STRIPE_PRICE_ID_MONTHLY (test mode price id)
+// Supabase Edge Function: Create Stripe Checkout Session for monthly or yearly plan
+// Body: { plan_key: 'monthly' | 'yearly', success_url?, cancel_url? }
+// Uses subscription_plans.stripe_price_id; fallback: STRIPE_PRICE_ID_MONTHLY
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -32,6 +32,7 @@ serve(async (req) => {
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')!
+    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
     const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
     })
@@ -44,22 +45,42 @@ serve(async (req) => {
       )
     }
 
+    let body: { plan_key?: string; success_url?: string; cancel_url?: string } = {}
+    try {
+      body = await req.json().catch(() => ({}))
+    } catch (_) {}
+    const planKey = (body.plan_key === 'yearly' ? 'yearly' : 'monthly') as 'monthly' | 'yearly'
+
     const stripeSecret = Deno.env.get('STRIPE_SECRET_KEY')
-    const priceId = Deno.env.get('STRIPE_PRICE_ID_MONTHLY')
-    if (!stripeSecret || !priceId) {
+    if (!stripeSecret) {
       return new Response(
-        JSON.stringify({ error: 'Stripe not configured (STRIPE_SECRET_KEY, STRIPE_PRICE_ID_MONTHLY)' }),
+        JSON.stringify({ error: 'Stripe not configured (STRIPE_SECRET_KEY)' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
+
+    const adminClient = createClient(supabaseUrl, supabaseServiceKey)
+    const { data: plan } = await adminClient
+      .from('subscription_plans')
+      .select('stripe_price_id')
+      .eq('plan_key', planKey)
+      .single()
+
+    let priceId = plan?.stripe_price_id?.trim() || null
+    if (!priceId && planKey === 'monthly') {
+      priceId = Deno.env.get('STRIPE_PRICE_ID_MONTHLY') || null
+    }
+    if (!priceId) {
+      return new Response(
+        JSON.stringify({ error: `No Stripe price configured for ${planKey}. Set in Admin dashboard or STRIPE_PRICE_ID_MONTHLY.` }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       )
     }
 
     let successUrl = Deno.env.get('STRIPE_SUCCESS_URL') || ''
     let cancelUrl = Deno.env.get('STRIPE_CANCEL_URL') || ''
-    try {
-      const body = await req.json().catch(() => ({}))
-      if (body.success_url) successUrl = body.success_url
-      if (body.cancel_url) cancelUrl = body.cancel_url
-    } catch (_) {}
+    if (body.success_url) successUrl = body.success_url
+    if (body.cancel_url) cancelUrl = body.cancel_url
     if (!successUrl || !cancelUrl) {
       return new Response(
         JSON.stringify({ error: 'success_url and cancel_url required in body or STRIPE_SUCCESS_URL/STRIPE_CANCEL_URL env' }),
@@ -76,6 +97,7 @@ serve(async (req) => {
       client_reference_id: user.id,
       'metadata[user_id]': user.id,
       'subscription_data[metadata][user_id]': user.id,
+      'subscription_data[metadata][plan_key]': planKey,
     }
     if (user.email) params.customer_email = user.email
 

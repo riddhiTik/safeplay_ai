@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SafePlayAI - Admin Dashboard</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a237e 0%, #283593 50%, #3949ab 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #333;
+        }
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            padding: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+        }
+        .header {
+            margin-bottom: 30px;
+            padding-bottom: 20px;
+            border-bottom: 2px solid #3949ab;
+        }
+        .user-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .user-header h1 {
+            color: #1a237e;
+            font-size: 28px;
+            margin: 0;
+        }
+        .user-header p {
+            color: #666;
+            font-size: 14px;
+            margin-top: 4px;
+        }
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .btn {
+            padding: 8px 16px;
+            border-radius: 6px;
+            font-size: 14px;
+            cursor: pointer;
+            border: none;
+            text-decoration: none;
+            display: inline-block;
+        }
+        .btn-primary {
+            background: #3949ab;
+            color: white;
+        }
+        .btn-primary:hover { background: #303f9f; }
+        .btn-secondary {
+            background: #e0e0e0;
+            color: #333;
+        }
+        .btn-secondary:hover { background: #d0d0d0; }
+        .btn-danger {
+            background: #c62828;
+            color: white;
+        }
+        .btn-danger:hover { background: #b71c1c; }
+        .section {
+            margin-bottom: 28px;
+        }
+        .section-title {
+            font-size: 20px;
+            color: #1a237e;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        .auth-form {
+            max-width: 400px;
+            margin: 0 auto;
+        }
+        .auth-input {
+            width: 100%;
+            padding: 12px;
+            margin: 10px 0;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 14px;
+            box-sizing: border-box;
+        }
+        .admin-form .form-row {
+            margin-bottom: 16px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+        }
+        .admin-form label { font-size: 14px; min-width: 100px; }
+        .admin-form input[type="number"] { width: 100px; padding: 8px 12px; border: 1px solid #ddd; border-radius: 6px; }
+        .admin-form input[type="text"] { flex: 1; min-width: 200px; padding: 8px 12px; border: 1px solid #ddd; border-radius: 6px; }
+        .auth-error { color: #c62828; font-size: 12px; margin: 5px 0; min-height: 16px; }
+        .auth-success { color: #2e7d32; font-size: 12px; margin: 5px 0; min-height: 16px; }
+        .access-denied {
+            text-align: center;
+            padding: 40px 20px;
+            color: #666;
+        }
+        .access-denied h2 { color: #c62828; margin-bottom: 12px; }
+        .admin-content { display: none; }
+        .admin-content.active { display: block; }
+        .auth-container { display: none; }
+        .auth-container.active { display: block; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div id="auth-container" class="auth-container">
+            <div class="header">
+                <h1 style="color: #1a237e;">SafePlayAI Admin</h1>
+                <p style="margin-top: 8px; color: #666;">Sign in with an admin account</p>
+            </div>
+            <div class="auth-form">
+                <input type="email" id="login-email" class="auth-input" placeholder="Email" />
+                <input type="password" id="login-password" class="auth-input" placeholder="Password" />
+                <button class="btn btn-primary" id="login-btn" style="width: 100%;">Login</button>
+                <div class="auth-error" id="login-error"></div>
+                <p style="margin-top: 15px; font-size: 12px; color: #666;">
+                    <a href="#" id="open-parent-dashboard" style="color: #3949ab;">Open Parent Dashboard</a>
+                </p>
+            </div>
+        </div>
+
+        <div id="access-denied" class="access-denied" style="display: none;">
+            <h2>Access denied</h2>
+            <p>Your account is not an admin. Only admin users can access this page.</p>
+            <p style="margin-top: 20px;">
+                <a href="#" id="open-parent-dashboard-2" class="btn btn-primary">Open Parent Dashboard</a>
+            </p>
+        </div>
+
+        <div id="admin-content" class="admin-content">
+            <div class="header">
+                <div class="user-header">
+                    <div>
+                        <h1>SafePlayAI Admin Dashboard</h1>
+                        <p>Configure subscription plan pricing</p>
+                    </div>
+                    <div class="header-actions">
+                        <span style="font-size: 14px; color: #666;">Logged in as: <strong id="admin-user-email"></strong></span>
+                        <a href="#" id="admin-open-parent" class="btn btn-secondary">Parent Dashboard</a>
+                        <button type="button" class="btn btn-danger" id="admin-logout">Logout</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="section">
+                <h2 class="section-title">Plan pricing</h2>
+                <p style="font-size: 13px; color: #666; margin-bottom: 15px;">Set display price (cents) and Stripe Price ID for Monthly and Yearly plans. These are used in the extension and at checkout.</p>
+                <div class="admin-form">
+                    <div class="form-row">
+                        <label>Monthly – Price (cents)</label>
+                        <input type="number" id="admin-monthly-cents" min="0" step="1" />
+                        <label>Stripe Price ID</label>
+                        <input type="text" id="admin-monthly-stripe-id" placeholder="price_xxx" />
+                        <button type="button" class="btn btn-primary" id="admin-save-monthly">Save Monthly</button>
+                    </div>
+                    <div class="form-row">
+                        <label>Yearly – Price (cents)</label>
+                        <input type="number" id="admin-yearly-cents" min="0" step="1" />
+                        <label>Stripe Price ID</label>
+                        <input type="text" id="admin-yearly-stripe-id" placeholder="price_xxx" />
+                        <button type="button" class="btn btn-primary" id="admin-save-yearly">Save Yearly</button>
+                    </div>
+                </div>
+                <div id="admin-message" style="font-size: 12px; margin-top: 10px; min-height: 18px;"></div>
+            </div>
+        </div>
+    </div>
+    <script src="config.js"></script>
+    <script src="admin-dashboard.js"></script>
+</body>
+</html>

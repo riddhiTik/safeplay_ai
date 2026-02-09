@@ -4,9 +4,19 @@ const SUPABASE_ANON_KEY = CONFIG.SUPABASE_ANON_KEY;
 
 const CATEGORY_LABELS = ['Sexual content', 'Suicidal', 'Drugs', 'Watch for Predator', 'Porn', 'Violence', 'Hate speech', 'Other', 'Uncategorized'];
 
+const SENSITIVITY_LEVEL_CATEGORIES = {
+  1: ['Watch for Predator'],
+  2: ['Suicidal', 'Watch for Predator'],
+  3: ['Suicidal', 'Drugs', 'Watch for Predator', 'Violence'],
+  4: ['Suicidal', 'Drugs', 'Watch for Predator', 'Violence', 'Hate speech', 'Other'],
+  5: ['Sexual content', 'Suicidal', 'Drugs', 'Watch for Predator', 'Porn', 'Violence', 'Hate speech', 'Other']
+};
+
 let currentUser = null;
 let authToken = null;
 let lastMessages = [];
+let userPlan = null;
+let isAdmin = false;
 
 function getFingerprintScriptUrl() {
     return chrome.runtime.getURL('libs/fp.umd.min.js');
@@ -115,6 +125,86 @@ async function requestPasswordReset(email) {
         console.error('[Dashboard] Password reset error:', error);
         return { success: false, error: error.message };
     }
+}
+
+function getGoogleOAuthRedirectUrl() {
+    if (typeof chrome !== 'undefined' && chrome.identity && chrome.identity.getRedirectURL) {
+        return chrome.identity.getRedirectURL();
+    }
+    return null;
+}
+
+function buildGoogleAuthUrl(redirectTo) {
+    return SUPABASE_URL + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(redirectTo) + '&response_type=code&apikey=' + encodeURIComponent(SUPABASE_ANON_KEY);
+}
+
+async function signInWithGoogle() {
+    var redirectUrl = getGoogleOAuthRedirectUrl();
+    if (!redirectUrl) {
+        return { success: false, error: 'OAuth is not available in this context.' };
+    }
+    var authUrl = buildGoogleAuthUrl(redirectUrl);
+    return new Promise(function(resolve) {
+        chrome.identity.launchWebAuthFlow(
+            { url: authUrl, interactive: true },
+            async function(callbackUrl) {
+                if (chrome.runtime.lastError) {
+                    var msg = (chrome.runtime.lastError.message || '').toLowerCase();
+                    if (msg.indexOf('canceled') !== -1 || msg.indexOf('cancelled') !== -1) {
+                        return resolve({ success: false, error: null });
+                    }
+                    if (msg.indexOf('authorization page') !== -1 || msg.indexOf('could not be loaded') !== -1) {
+                        var fallbackUrl = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getURL
+                            ? chrome.runtime.getURL('email-confirmed.html') : null;
+                        if (fallbackUrl) {
+                            try {
+                                await chrome.tabs.create({ url: buildGoogleAuthUrl(fallbackUrl) });
+                                return resolve({ success: true, openedTab: true });
+                            } catch (e) {}
+                        }
+                    }
+                    return resolve({ success: false, error: chrome.runtime.lastError.message || 'Google sign-in failed.' });
+                }
+                if (!callbackUrl) {
+                    return resolve({ success: false, error: 'No response from sign-in.' });
+                }
+                var hash = callbackUrl.indexOf('#') !== -1 ? callbackUrl.split('#')[1] : '';
+                var params = {};
+                hash.split('&').forEach(function(pair) {
+                    var idx = pair.indexOf('=');
+                    if (idx !== -1) {
+                        params[decodeURIComponent(pair.slice(0, idx))] = decodeURIComponent((pair.slice(idx + 1) || '').replace(/\+/g, ' '));
+                    }
+                });
+                if (params.error) {
+                    return resolve({ success: false, error: params.error_description || params.error || 'Sign-in failed.' });
+                }
+                var token = params.access_token;
+                var refreshToken = params.refresh_token || null;
+                var expiresIn = parseInt(params.expires_in, 10) || 3600;
+                if (!token) {
+                    return resolve({ success: false, error: params.error_description || 'No access token received.' });
+                }
+                try {
+                    var userRes = await fetch(SUPABASE_URL + '/auth/v1/user', {
+                        headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + token }
+                    });
+                    var userData = await userRes.json().catch(function() { return {}; });
+                    if (!userRes.ok || !userData.id) {
+                        return resolve({ success: false, error: userData.msg || userData.error_description || 'Failed to get user.' });
+                    }
+                    authToken = token;
+                    currentUser = userData;
+                    var expiresAt = Date.now() + (expiresIn * 1000);
+                    await saveAuthState(authToken, currentUser, refreshToken, expiresAt);
+                    return resolve({ success: true, user: currentUser });
+                } catch (e) {
+                    console.error('[Dashboard] Google OAuth error:', e);
+                    return resolve({ success: false, error: e.message || 'Failed to complete sign-in.' });
+                }
+            }
+        );
+    });
 }
 
 async function signIn(email, password) {
@@ -286,6 +376,62 @@ async function clearAuthState() {
     });
 }
 
+async function fetchUserPlan() {
+    if (!currentUser || !authToken) return null;
+    try {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/get-user-plan`, {
+            headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${authToken}` }
+        });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        userPlan = data;
+        return data;
+    } catch (e) {
+        console.error('[Dashboard] fetchUserPlan error:', e);
+        return null;
+    }
+}
+
+async function fetchIsAdmin() {
+    if (!currentUser || !authToken) return false;
+    try {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/get-is-admin`, {
+            headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${authToken}` }
+        });
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => ({}));
+        isAdmin = !!data.is_admin;
+        return isAdmin;
+    } catch (e) {
+        console.error('[Dashboard] fetchIsAdmin error:', e);
+        return false;
+    }
+}
+
+function updatePlanBannerAndFeatures() {
+    const banner = document.getElementById('plan-banner');
+    const sensitivitySection = document.querySelector('.sensitivity-section');
+    if (userPlan && userPlan.plan_key === 'basic' && banner) {
+        const used = userPlan.messages_used_this_month != null ? userPlan.messages_used_this_month : 0;
+        const limit = userPlan.messages_per_month || 10;
+        banner.textContent = 'You\'re on Basic: ' + used + '/' + limit + ' messages this month. Upgrade for unlimited messages, full dashboard, toxicity control, and email reports.';
+        banner.style.display = 'block';
+    } else if (banner) {
+        banner.style.display = 'none';
+    }
+    if (sensitivitySection && userPlan && !userPlan.control_toxicity) {
+        sensitivitySection.style.opacity = '0.7';
+        const label = sensitivitySection.querySelector('label');
+        if (label) label.textContent = 'Capture sensitivity (upgrade to control)';
+        const sel = document.getElementById('sensitivity-level-select');
+        if (sel) sel.disabled = true;
+    } else if (sensitivitySection) {
+        sensitivitySection.style.opacity = '1';
+        const sel = document.getElementById('sensitivity-level-select');
+        if (sel) sel.disabled = false;
+    }
+}
+
 function updateAuthUI() {
     const authContainer = document.getElementById('auth-container');
     const dashboardContent = document.getElementById('dashboard-content');
@@ -293,7 +439,22 @@ function updateAuthUI() {
     const logoutBtn = document.getElementById('logout-btn');
 
     dashboardContent.classList.add('active');
-    loadDashboard();
+    if (currentUser && authToken) {
+        fetchUserPlan().then(function () {
+            updatePlanBannerAndFeatures();
+            loadDashboard();
+        });
+        fetchIsAdmin().then(function () {
+            const adminLink = document.getElementById('admin-dashboard-link');
+            if (adminLink) {
+                adminLink.style.display = isAdmin ? 'inline-block' : 'none';
+                adminLink.href = chrome.runtime.getURL('admin-dashboard.html');
+                adminLink.target = '_blank';
+            }
+        });
+    } else {
+        loadDashboard();
+    }
 
     if (currentUser && authToken) {
         authContainer.style.display = 'none';
@@ -481,6 +642,7 @@ function renderMessagesTable(tableMessages) {
         table.className = 'messages-table';
         
         const thead = document.createElement('thead');
+        const showSendMail = userPlan && userPlan.email_report;
         thead.innerHTML = `
             <tr>
                 <th>Time</th>
@@ -490,7 +652,7 @@ function renderMessagesTable(tableMessages) {
                 <th>Detected Word</th>
                 <th>Category</th>
                 <th>Source URL</th>
-                <th>Send mail</th>
+                ${showSendMail ? '<th>Send mail</th>' : ''}
             </tr>
         `;
         table.appendChild(thead);
@@ -512,6 +674,9 @@ function renderMessagesTable(tableMessages) {
             const msgId = msg.id || '';
             
             const row = document.createElement('tr');
+            const sendMailCell = showSendMail
+                ? '<td class="table-send-mail"><button type="button" class="send-mail-btn" data-message-id="' + escapeHtml(msgId) + '" title="Send this message as email to your account">Send mail</button></td>'
+                : '';
             row.innerHTML = `
                 <td class="table-time">${timeStr}</td>
                 <td class="table-game">${escapeHtml(msg.game_name || 'Unknown')}</td>
@@ -520,7 +685,7 @@ function renderMessagesTable(tableMessages) {
                 <td><span class="badge table-detected">${escapeHtml((msg.detected_word || msg.message_text || msg.full_message || '').trim() || 'N/A')}</span></td>
                 <td><span class="badge category-badge ${getCategoryBadgeClass(msg.detected_category)}">${escapeHtml((msg.detected_category || '').trim() || 'Uncategorized')}</span></td>
                 <td class="table-url"><a href="${escapeHtml(url)}" target="_blank" title="${escapeHtml(url)}">${escapeHtml(urlDisplay)}</a></td>
-                <td class="table-send-mail"><button type="button" class="send-mail-btn" data-message-id="${escapeHtml(msgId)}" title="Send this message as email to your account">Send mail</button></td>
+                ${sendMailCell}
             `;
             tbody.appendChild(row);
         });
@@ -612,6 +777,38 @@ document.addEventListener('DOMContentLoaded', async function() {
             renderMessagesTable(filtered.slice(0, 100));
         });
     }
+
+    function updateSensitivityDetail(level) {
+        const el = document.getElementById('sensitivity-detail');
+        if (!el) return;
+        const cats = SENSITIVITY_LEVEL_CATEGORIES[level];
+        el.textContent = cats ? 'Capturing: ' + cats.join(', ') : '';
+    }
+    const googleRedirectNote = document.getElementById('google-redirect-note');
+    if (googleRedirectNote && chrome.identity && chrome.identity.getRedirectURL) {
+        googleRedirectNote.textContent = 'Redirect URLs (add both): ' + chrome.identity.getRedirectURL() + ' and chrome-extension://' + (chrome.runtime && chrome.runtime.id || '') + '/email-confirmed.html';
+    }
+    const googleSiteUrlNote = document.getElementById('google-site-url-note');
+    if (googleSiteUrlNote && typeof SUPABASE_URL === 'string' && SUPABASE_URL) {
+        var siteUrl = SUPABASE_URL.replace(/\/$/, '') + '/auth/v1/callback';
+        googleSiteUrlNote.textContent = 'Site URL must be: ' + siteUrl + ' (not example.com). In Google Cloud Console, Authorized redirect URIs must only be: ' + siteUrl;
+    }
+    const sensitivitySelect = document.getElementById('sensitivity-level-select');
+    if (sensitivitySelect) {
+        chrome.storage.local.get(['safeplayai_sensitivity_level'], function(r) {
+            const level = typeof r.safeplayai_sensitivity_level === 'number' && r.safeplayai_sensitivity_level >= 1 && r.safeplayai_sensitivity_level <= 5
+                ? r.safeplayai_sensitivity_level : 5;
+            sensitivitySelect.value = String(level);
+            updateSensitivityDetail(level);
+        });
+        sensitivitySelect.addEventListener('change', function() {
+            const level = parseInt(this.value, 10);
+            if (level >= 1 && level <= 5) {
+                chrome.storage.local.set({ safeplayai_sensitivity_level: level });
+                updateSensitivityDetail(level);
+            }
+        });
+    }
     
     // Auth form handlers
     const loginBtn = document.getElementById('login-btn');
@@ -655,6 +852,32 @@ document.addEventListener('DOMContentLoaded', async function() {
             
             loginBtn.disabled = false;
             loginBtn.textContent = 'Login';
+        });
+    }
+
+    const googleLoginBtn = document.getElementById('google-login-btn');
+    if (googleLoginBtn) {
+        googleLoginBtn.addEventListener('click', async () => {
+            const errorDiv = document.getElementById('login-error');
+            const successDiv = document.getElementById('login-success');
+            errorDiv.textContent = '';
+            successDiv.textContent = '';
+            googleLoginBtn.disabled = true;
+            const origHtml = googleLoginBtn.innerHTML;
+            googleLoginBtn.innerHTML = 'Opening Google...';
+            const result = await signInWithGoogle();
+            googleLoginBtn.disabled = false;
+            googleLoginBtn.innerHTML = origHtml;
+            if (result.success) {
+                if (result.openedTab) {
+                    successDiv.textContent = 'Complete sign-in in the new tab. Then close that tab and refresh this page.';
+                } else {
+                    successDiv.textContent = 'Signed in with Google.';
+                    updateAuthUI();
+                }
+            } else if (result.error) {
+                errorDiv.textContent = result.error;
+            }
         });
     }
     

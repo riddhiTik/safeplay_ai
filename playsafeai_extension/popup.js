@@ -112,8 +112,11 @@ function requestStats() {
 }
 
 function openDashboard() {
-    // Open the local dashboard HTML file
     chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
+}
+
+function openAdminDashboard() {
+    chrome.tabs.create({ url: chrome.runtime.getURL('admin-dashboard.html') });
 }
 
 function openSettings() {
@@ -374,6 +377,86 @@ async function signIn(email, password) {
     }
 }
 
+function getGoogleOAuthRedirectUrl() {
+    if (typeof chrome !== 'undefined' && chrome.identity && chrome.identity.getRedirectURL) {
+        return chrome.identity.getRedirectURL();
+    }
+    return null;
+}
+
+function buildGoogleAuthUrl(redirectTo) {
+    return SUPABASE_URL + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(redirectTo) + '&response_type=code&apikey=' + encodeURIComponent(SUPABASE_ANON_KEY);
+}
+
+async function signInWithGoogle() {
+    var redirectUrl = getGoogleOAuthRedirectUrl();
+    if (!redirectUrl) {
+        return { success: false, error: 'OAuth is not available in this context.' };
+    }
+    var authUrl = buildGoogleAuthUrl(redirectUrl);
+    return new Promise(function(resolve) {
+        chrome.identity.launchWebAuthFlow(
+            { url: authUrl, interactive: true },
+            async function(callbackUrl) {
+                if (chrome.runtime.lastError) {
+                    var msg = (chrome.runtime.lastError.message || '').toLowerCase();
+                    if (msg.indexOf('canceled') !== -1 || msg.indexOf('cancelled') !== -1) {
+                        return resolve({ success: false, error: null });
+                    }
+                    if (msg.indexOf('authorization page') !== -1 || msg.indexOf('could not be loaded') !== -1) {
+                        var fallbackUrl = typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.getURL
+                            ? chrome.runtime.getURL('email-confirmed.html') : null;
+                        if (fallbackUrl) {
+                            try {
+                                await chrome.tabs.create({ url: buildGoogleAuthUrl(fallbackUrl) });
+                                return resolve({ success: true, openedTab: true });
+                            } catch (e) {}
+                        }
+                    }
+                    return resolve({ success: false, error: chrome.runtime.lastError.message || 'Google sign-in failed.' });
+                }
+                if (!callbackUrl) {
+                    return resolve({ success: false, error: 'No response from sign-in.' });
+                }
+                var hash = callbackUrl.indexOf('#') !== -1 ? callbackUrl.split('#')[1] : '';
+                var params = {};
+                hash.split('&').forEach(function(pair) {
+                    var idx = pair.indexOf('=');
+                    if (idx !== -1) {
+                        params[decodeURIComponent(pair.slice(0, idx))] = decodeURIComponent((pair.slice(idx + 1) || '').replace(/\+/g, ' '));
+                    }
+                });
+                if (params.error) {
+                    return resolve({ success: false, error: params.error_description || params.error || 'Sign-in failed.' });
+                }
+                var token = params.access_token;
+                var refreshToken = params.refresh_token || null;
+                var expiresIn = parseInt(params.expires_in, 10) || 3600;
+                if (!token) {
+                    return resolve({ success: false, error: params.error_description || 'No access token received.' });
+                }
+                try {
+                    var userRes = await fetch(SUPABASE_URL + '/auth/v1/user', {
+                        headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + token }
+                    });
+                    var userData = await userRes.json().catch(function() { return {}; });
+                    if (!userRes.ok || !userData.id) {
+                        return resolve({ success: false, error: userData.msg || userData.error_description || 'Failed to get user.' });
+                    }
+                    authToken = token;
+                    currentUser = userData;
+                    var expiresAt = Date.now() + (expiresIn * 1000);
+                    await saveAuthState(authToken, currentUser, refreshToken, expiresAt);
+                    return resolve({ success: true, user: currentUser });
+                } catch (e) {
+                    console.error('[SafePlayAI Popup] Google OAuth error:', e);
+                    return resolve({ success: false, error: e.message || 'Failed to complete sign-in.' });
+                }
+            }
+        );
+    });
+}
+
 async function signOut() {
     try {
         if (authToken) {
@@ -439,12 +522,14 @@ async function loadAuthState() {
                     if (result.safeplayai_refresh_token) {
                         const refreshed = await refreshAuthToken(result.safeplayai_refresh_token);
                         if (!refreshed) {
-                            // Refresh failed, clear auth state
                             await clearAuthState();
+                            currentUser = null;
+                            authToken = null;
                         }
                     } else {
-                        // No refresh token, clear auth state
                         await clearAuthState();
+                        currentUser = null;
+                        authToken = null;
                     }
                 }
             }
@@ -527,7 +612,64 @@ function persistSubscriptionToStorage(active) {
     chrome.storage.local.set({ safeplayai_has_active_subscription: !!active });
 }
 
-async function createCheckoutSession() {
+let subscriptionPlans = [];
+let userPlan = null;
+let isAdmin = false;
+
+async function fetchIsAdmin() {
+    if (!currentUser || !authToken) return false;
+    try {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/get-is-admin`, {
+            headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${authToken}` }
+        });
+        if (!res.ok) return false;
+        const data = await res.json().catch(() => ({}));
+        isAdmin = !!data.is_admin;
+        return isAdmin;
+    } catch (e) {
+        return false;
+    }
+}
+
+async function fetchSubscriptionPlans() {
+    try {
+        const headers = { 'apikey': SUPABASE_ANON_KEY };
+        if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/get-subscription-plans`, { headers });
+        const data = await res.json().catch(() => ({}));
+        subscriptionPlans = (data.plans && Array.isArray(data.plans)) ? data.plans : [];
+        return subscriptionPlans;
+    } catch (e) {
+        console.error('[SafePlayAI Popup] fetchSubscriptionPlans error:', e);
+        return [];
+    }
+}
+
+async function fetchUserPlan() {
+    if (!currentUser || !authToken) return null;
+    try {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/get-user-plan`, {
+            headers: {
+                'apikey': SUPABASE_ANON_KEY,
+                'Authorization': `Bearer ${authToken}`
+            }
+        });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        userPlan = data;
+        return data;
+    } catch (e) {
+        console.error('[SafePlayAI Popup] fetchUserPlan error:', e);
+        return null;
+    }
+}
+
+function formatPriceCents(cents) {
+    if (cents == null || cents === undefined) return 'Free';
+    return '$' + (cents / 100).toFixed(2);
+}
+
+async function createCheckoutSession(planKey) {
     const stored = await new Promise(function (resolve) {
         chrome.storage.local.get(['safeplayai_auth_token'], resolve);
     });
@@ -550,7 +692,7 @@ async function createCheckoutSession() {
             'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ success_url: successUrl, cancel_url: cancelUrl })
+        body: JSON.stringify({ plan_key: planKey || 'monthly', success_url: successUrl, cancel_url: cancelUrl })
     });
     const data = await res.json().catch(function () { return {}; });
     if (!res.ok) throw new Error(data.detail || data.error || 'Checkout failed');
@@ -566,6 +708,9 @@ function updateAuthUI() {
     const mainContent = document.getElementById('main-content');
     const stripeTestSection = document.getElementById('stripe-test-section');
     if (mainContent) mainContent.classList.add('active');
+    const adminDashboardBtn = document.getElementById('admin-dashboard-button');
+    if (adminDashboardBtn) adminDashboardBtn.style.display = (currentUser && authToken && isAdmin) ? 'block' : 'none';
+
     if (currentUser && authToken) {
         if (loginForm) loginForm.classList.remove('active');
         if (signupForm) signupForm.classList.remove('active');
@@ -586,13 +731,41 @@ function updateAuthUI() {
 async function refreshSubscriptionAndUI() {
     hasActiveSubscription = await getSubscriptionStatus();
     persistSubscriptionToStorage(hasActiveSubscription);
+    await fetchUserPlan();
+    await fetchSubscriptionPlans();
+    await fetchIsAdmin();
     updateAuthUI();
     updateStripeTestSection();
 }
 
 function updateStripeTestSection() {
-    const el = document.getElementById('stripe-status-text');
-    if (el) el.textContent = hasActiveSubscription ? 'Subscription: Active (test)' : '';
+    const statusEl = document.getElementById('stripe-status-text');
+    const plansContainer = document.getElementById('plans-container');
+    const monthlyBtn = document.getElementById('subscribe-monthly-btn');
+    const yearlyBtn = document.getElementById('subscribe-yearly-btn');
+    if (statusEl) {
+        if (hasActiveSubscription && userPlan && (userPlan.plan_key === 'monthly' || userPlan.plan_key === 'yearly')) {
+            statusEl.textContent = 'Plan: ' + (userPlan.plan_key === 'yearly' ? 'Yearly' : 'Monthly') + ' – Active';
+        } else if (userPlan && userPlan.plan_key === 'basic' && userPlan.messages_used_this_month != null) {
+            statusEl.textContent = 'Plan: Basic (' + userPlan.messages_used_this_month + '/' + userPlan.messages_per_month + ' messages this month)';
+        } else if (hasActiveSubscription) {
+            statusEl.textContent = 'Subscription: Active';
+        } else {
+            statusEl.textContent = '';
+        }
+    }
+    if (plansContainer && subscriptionPlans.length) {
+        const monthlyPlan = subscriptionPlans.find(function (p) { return p.plan_key === 'monthly'; });
+        const yearlyPlan = subscriptionPlans.find(function (p) { return p.plan_key === 'yearly'; });
+        if (monthlyBtn) {
+            monthlyBtn.textContent = 'Monthly – ' + formatPriceCents(monthlyPlan && monthlyPlan.price_cents);
+            monthlyBtn.style.display = hasActiveSubscription ? 'none' : 'block';
+        }
+        if (yearlyBtn) {
+            yearlyBtn.textContent = 'Yearly – ' + formatPriceCents(yearlyPlan && yearlyPlan.price_cents);
+            yearlyBtn.style.display = hasActiveSubscription ? 'none' : 'block';
+        }
+    }
 }
 
 // Attach event listeners to buttons
@@ -600,7 +773,11 @@ document.addEventListener('DOMContentLoaded', async function() {
     await loadAuthState();
     hasActiveSubscription = await getSubscriptionStatus();
     persistSubscriptionToStorage(hasActiveSubscription);
+    await fetchSubscriptionPlans();
+    await fetchUserPlan();
+    await fetchIsAdmin();
     updateAuthUI();
+    updateStripeTestSection();
 
     if (!currentUser || !authToken) {
         await ensureVisitorId();
@@ -623,6 +800,17 @@ document.addEventListener('DOMContentLoaded', async function() {
             chrome.tabs.create({ url: chrome.runtime.getURL(page) });
         }
     });
+
+    chrome.storage.local.get(['safeplayai_sensitivity_level'], function(r) {
+        const level = typeof r.safeplayai_sensitivity_level === 'number' && r.safeplayai_sensitivity_level >= 1 && r.safeplayai_sensitivity_level <= 5
+            ? r.safeplayai_sensitivity_level : 5;
+        const el = document.getElementById('sensitivity-level-text');
+        if (el) el.textContent = String(level);
+    });
+    const sensitivityLink = document.getElementById('sensitivity-dashboard-link');
+    if (sensitivityLink) {
+        sensitivityLink.addEventListener('click', function(e) { e.preventDefault(); openDashboard(); });
+    }
 
     // Auth form handlers
     const loginBtn = document.getElementById('login-btn');
@@ -669,6 +857,35 @@ document.addEventListener('DOMContentLoaded', async function() {
             
             loginBtn.disabled = false;
             loginBtn.textContent = 'Login';
+        });
+    }
+
+    const googleLoginBtn = document.getElementById('google-login-btn');
+    if (googleLoginBtn) {
+        googleLoginBtn.addEventListener('click', async () => {
+            const errorDiv = document.getElementById('login-error');
+            const successDiv = document.getElementById('login-success');
+            errorDiv.textContent = '';
+            successDiv.textContent = '';
+            googleLoginBtn.disabled = true;
+            googleLoginBtn.textContent = 'Opening Google...';
+            const result = await signInWithGoogle();
+            googleLoginBtn.disabled = false;
+            googleLoginBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 18 18"><path fill="#4285F4" d="M16.51 8H8.98v3h4.3c-.18 1-.74 1.48-1.6 2.04v2.01h2.6a7.2 7.2 0 0 0 2.38-5.55c0-.57-.05-.66-.15-1.18z"/><path fill="#34A853" d="M8.98 17c2.16 0 3.97-.72 5.3-1.94l-2.6-2a4.4 4.4 0 0 1-2.7.9 4.5 4.5 0 0 1-4.2-3.1H1.83v2.07A7.5 7.5 0 0 0 8.98 17z"/><path fill="#FBBC05" d="M4.38 10.86a4.5 4.5 0 0 1 0-2.86V5.93H1.83a7.5 7.5 0 0 0 0 6.74l2.55-1.81z"/><path fill="#EA4335" d="M8.98 3.58c1.32 0 2.5.45 3.43 1.35l2.58-2.58C12.95.93 11.14 0 8.98 0A7.5 7.5 0 0 0 1.83 5.93l2.55 2.07a4.5 4.5 0 0 1 4.2-2.95z"/></svg> Sign in with Google';
+            if (result.success) {
+                if (result.openedTab) {
+                    successDiv.textContent = 'Complete sign-in in the new tab, then reopen the extension.';
+                } else {
+                    successDiv.textContent = 'Signed in with Google.';
+                    updateAuthUI();
+                    await refreshSubscriptionAndUI();
+                    await fetchUserStats();
+                    fetchToxicMessagesByGame();
+                }
+                setTimeout(function() { successDiv.textContent = ''; }, 5000);
+            } else if (result.error) {
+                errorDiv.textContent = result.error;
+            }
         });
     }
     
@@ -719,24 +936,26 @@ document.addEventListener('DOMContentLoaded', async function() {
         });
     }
     
-    const subscribeBtn = document.getElementById('subscribe-btn');
     const subscribeErrorEl = document.getElementById('subscribe-error');
-    if (subscribeBtn) {
-        subscribeBtn.addEventListener('click', async () => {
+    const subscribeMonthlyBtn = document.getElementById('subscribe-monthly-btn');
+    const subscribeYearlyBtn = document.getElementById('subscribe-yearly-btn');
+    function handleSubscribe(planKey) {
+        return async function () {
             subscribeErrorEl.textContent = '';
-            subscribeBtn.disabled = true;
-            subscribeBtn.textContent = 'Opening...';
+            const btn = planKey === 'yearly' ? subscribeYearlyBtn : subscribeMonthlyBtn;
+            if (btn) { btn.disabled = true; btn.textContent = 'Opening...'; }
             try {
                 chrome.storage.local.set({ safeplayai_redirected_to_checkout: true });
-                const url = await createCheckoutSession();
+                const url = await createCheckoutSession(planKey);
                 chrome.tabs.create({ url });
             } catch (e) {
-                subscribeErrorEl.textContent = e.message || 'Failed to start checkout';
+                if (subscribeErrorEl) subscribeErrorEl.textContent = e.message || 'Failed to start checkout';
             }
-            subscribeBtn.disabled = false;
-            subscribeBtn.textContent = 'Subscribe (Test)';
-        });
+            if (btn) { btn.disabled = false; updateStripeTestSection(); }
+        };
     }
+    if (subscribeMonthlyBtn) subscribeMonthlyBtn.addEventListener('click', handleSubscribe('monthly'));
+    if (subscribeYearlyBtn) subscribeYearlyBtn.addEventListener('click', handleSubscribe('yearly'));
     
     if (logoutBtn) {
         logoutBtn.addEventListener('click', async () => {
@@ -806,12 +1025,15 @@ document.addEventListener('DOMContentLoaded', async function() {
     }
     
     const dashboardButton = document.getElementById('dashboard-button');
+    const adminDashboardButton = document.getElementById('admin-dashboard-button');
     const settingsButton = document.getElementById('settings-button');
     
     if (dashboardButton) {
         dashboardButton.addEventListener('click', openDashboard);
     }
-    
+    if (adminDashboardButton) {
+        adminDashboardButton.addEventListener('click', openAdminDashboard);
+    }
     if (settingsButton) {
         settingsButton.addEventListener('click', openSettings);
     }

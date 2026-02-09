@@ -117,6 +117,40 @@ async function callGroqAPI(prompt, maxTokens = 50) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   console.log('[SafePlayAI BG] Message:', message.type);
 
+  if (message.type === 'OAUTH_CALLBACK') {
+    const token = message.access_token;
+    const refreshToken = message.refresh_token || null;
+    const expiresIn = parseInt(message.expires_in, 10) || 3600;
+    if (!token) {
+      sendResponse({ success: false, error: 'No token' });
+      return true;
+    }
+    fetch(CONFIG.SUPABASE_URL + '/auth/v1/user', {
+      headers: { 'apikey': CONFIG.SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + token }
+    })
+      .then(function(r) { return r.json().catch(function() { return {}; }); })
+      .then(function(userData) {
+        if (!userData || !userData.id) {
+          sendResponse({ success: false, error: userData.msg || userData.error_description || 'Failed to get user.' });
+          return;
+        }
+        const expiresAt = Date.now() + (expiresIn * 1000);
+        chrome.storage.local.set({
+          safeplayai_auth_token: token,
+          safeplayai_user: userData,
+          safeplayai_refresh_token: refreshToken,
+          safeplayai_session_expires: expiresAt
+        }, function() {
+          console.log('[SafePlayAI BG] OAuth sign-in saved for:', userData.email);
+          sendResponse({ success: true });
+        });
+      })
+      .catch(function(e) {
+        sendResponse({ success: false, error: e.message || 'Request failed.' });
+      });
+    return true;
+  }
+
   if (message.type === 'CHECK_ACCESS') {
     chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id'], (st) => {
       const allowed = !!(st.safeplayai_auth_token || (st.safeplayai_visitor_id && String(st.safeplayai_visitor_id).trim()));
@@ -156,14 +190,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'SAVE_TOXIC_MESSAGE') {
     const msgPreview = (message.data?.message_content || message.data?.messageText || '').substring(0, 50);
     console.log('[SafePlayAI BG] SAVE_TOXIC_MESSAGE received, message:', msgPreview || '(empty)');
-    chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id'], (st) => {
+    chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id', 'safeplayai_sensitivity_level'], (st) => {
       const authToken = st.safeplayai_auth_token && String(st.safeplayai_auth_token).trim() || null;
       let visitorId = (message.data && message.data.visitor_id && String(message.data.visitor_id).trim()) || (st.safeplayai_visitor_id && String(st.safeplayai_visitor_id).trim()) || null;
       if (!authToken && !visitorId) {
         visitorId = 'anon_' + crypto.randomUUID();
         chrome.storage.local.set({ safeplayai_visitor_id: visitorId }, function() {
           console.log('[SafePlayAI BG] Generated visitor_id (FingerprintJS not set):', visitorId.substring(0, 16) + '...');
-          saveToxicMessageViaEdge(message.data, { visitorId })
+          const level = typeof st.safeplayai_sensitivity_level === 'number' && st.safeplayai_sensitivity_level >= 1 && st.safeplayai_sensitivity_level <= 5 ? st.safeplayai_sensitivity_level : 5;
+          saveToxicMessageViaEdge(message.data, { visitorId, sensitivityLevel: level })
             .then(result => {
               console.log('[SafePlayAI BG] Toxic message saved via edge, id:', result?.id);
               sendResponse({ success: true, result });
@@ -175,7 +210,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             })
             .catch(err => {
               console.error('[SafePlayAI BG] ❌ Error saving via edge:', err);
-              sendResponse({ success: false, error: err.message });
+              sendResponse({ success: false, error: err.message, limit_reached: err.limit_reached });
             });
         });
         return;
@@ -185,7 +220,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         visitorId = 'anon_' + crypto.randomUUID();
         chrome.storage.local.set({ safeplayai_visitor_id: visitorId }, function() {});
       }
-      saveToxicMessageViaEdge(message.data, { visitorId, authToken: authToken || undefined })
+      const level = typeof st.safeplayai_sensitivity_level === 'number' && st.safeplayai_sensitivity_level >= 1 && st.safeplayai_sensitivity_level <= 5 ? st.safeplayai_sensitivity_level : 5;
+      saveToxicMessageViaEdge(message.data, { visitorId, authToken: authToken || undefined, sensitivityLevel: level })
         .then(result => {
           console.log('[SafePlayAI BG] Toxic message saved via edge, id:', result?.id);
           sendResponse({ success: true, result });
@@ -197,7 +233,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         })
         .catch(err => {
           console.error('[SafePlayAI BG] ❌ Error saving via edge:', err);
-          sendResponse({ success: false, error: err.message });
+          sendResponse({ success: false, error: err.message, limit_reached: err.limit_reached });
         });
     });
     return true;
@@ -208,7 +244,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
 // Save toxic message via Edge Function (anonymous or logged-in). Edge always runs LLM categorization so detected_category is set.
 async function saveToxicMessageViaEdge(data, options) {
-  const { visitorId, authToken } = options || {};
+  const { visitorId, authToken, sensitivityLevel } = options || {};
   if (!visitorId && !authToken) {
     throw new Error('saveToxicMessageViaEdge: visitorId or authToken required');
   }
@@ -223,6 +259,8 @@ async function saveToxicMessageViaEdge(data, options) {
   };
   if (visitorId) body.visitor_id = visitorId;
   if (authToken) body.access_token = authToken;
+  const level = typeof sensitivityLevel === 'number' && sensitivityLevel >= 1 && sensitivityLevel <= 5 ? sensitivityLevel : 5;
+  body.sensitivity_level = level;
   const response = await fetch(url, {
     method: 'POST',
     headers: {
@@ -237,6 +275,12 @@ async function saveToxicMessageViaEdge(data, options) {
     throw new Error(`edge save failed: ${response.status} - ${errText}`);
   }
   const json = await response.json();
+  if (json && json.limit_reached) {
+    const err = new Error('Monthly message limit reached. Upgrade for unlimited.');
+    err.limit_reached = true;
+    err.messages_per_month = json.messages_per_month;
+    throw err;
+  }
   return json;
 }
 

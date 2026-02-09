@@ -22,8 +22,21 @@
       return false;
     } catch (_) { return false; }
   }
+  function isAuthPage() {
+    try {
+      const host = (window.location.hostname || "").toLowerCase();
+      const pathname = (window.location.pathname || "").toLowerCase();
+      if (host === "accounts.google.com" || host.endsWith(".accounts.google.com")) return true;
+      if (host.endsWith(".supabase.co") && (pathname.indexOf("/auth/") !== -1 || pathname.indexOf("/authorize") !== -1 || pathname === "/" && (window.location.search || "").indexOf("provider=") !== -1)) return true;
+      return false;
+    } catch (_) { return false; }
+  }
   if (isPaymentOrCheckoutPage()) {
     console.log("[SafePlayAI] Skipping monitoring on payment/checkout/function page.");
+    return;
+  }
+  if (isAuthPage()) {
+    console.log("[SafePlayAI] Skipping monitoring on auth page (Google/Supabase sign-in).");
     return;
   }
 

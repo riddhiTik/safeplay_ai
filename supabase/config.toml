@@ -1,3 +1,15 @@
+[functions.get-subscription-plans]
+verify_jwt = false
+
+[functions.get-user-plan]
+verify_jwt = false
+
+[functions.get-is-admin]
+verify_jwt = false
+
+[functions.admin-update-plan-pricing]
+verify_jwt = false
+
 [functions.send-message-alert]
 verify_jwt = false
 

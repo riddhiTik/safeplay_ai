@@ -1,7 +1,8 @@
 // Supabase Edge Function: Save toxic message (anonymous or logged-in). Always runs LLM categorization so detected_category is set.
 // Anonymous: POST body must include visitor_id (FingerprintJS hash). Use apikey/anon in Authorization.
 // Logged-in: POST with Authorization: Bearer <user_jwt>. visitor_id optional; user_id set from JWT.
-// Body: { visitor_id?, game_name?, message_text?, full_message?, detected_word?, detected_category?, url?, username? }
+// Body: { visitor_id?, game_name?, message_text?, full_message?, detected_word?, detected_category?, url?, username?, sensitivity_level? }
+// sensitivity_level 1-5: only save if detected_category is in allowed set for that level (5 = save all).
 // If GROQ_API_KEY is set, message_text is categorized via LLM; otherwise detected_category = 'Other'.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
@@ -16,6 +17,22 @@ const VISITOR_ID_MAX_LEN = 200
 const VISITOR_ID_VALID = /^[a-zA-Z0-9._-]+$/
 
 const CATEGORIES = ['Sexual content', 'Suicidal', 'Drugs', 'Watch for Predator', 'Porn', 'Violence', 'Hate speech', 'Other'] as const
+
+// Parent sensitivity level 1-5: which categories to capture. 5 = capture everything.
+const SENSITIVITY_LEVEL_CATEGORIES: Record<number, readonly string[]> = {
+  1: ['Watch for Predator'],
+  2: ['Suicidal', 'Watch for Predator'],
+  3: ['Suicidal', 'Drugs', 'Watch for Predator', 'Violence'],
+  4: ['Suicidal', 'Drugs', 'Watch for Predator', 'Violence', 'Hate speech', 'Other'],
+  5: ['Sexual content', 'Suicidal', 'Drugs', 'Watch for Predator', 'Porn', 'Violence', 'Hate speech', 'Other'],
+}
+
+function isCategoryAllowedForLevel(detectedCategory: string, level: number): boolean {
+  if (level >= 5) return true
+  const allowed = SENSITIVITY_LEVEL_CATEGORIES[level]
+  if (!allowed) return true
+  return allowed.some((c) => c.toLowerCase() === (detectedCategory || '').trim().toLowerCase())
+}
 
 async function categorizeWithLLM(messageText: string, groqApiKey: string): Promise<string | null> {
   const text = (messageText || '').trim().slice(0, 500)
@@ -117,11 +134,53 @@ serve(async (req) => {
       }
     }
     if (!detectedCategory) detectedCategory = 'Other'
-    console.log('save toxic message', { messageTextLen: messageText.length, detectedCategory })
+    const sensitivityLevel = typeof body.sensitivity_level === 'number' && body.sensitivity_level >= 1 && body.sensitivity_level <= 5
+      ? Math.floor(body.sensitivity_level)
+      : 5
+    if (!isCategoryAllowedForLevel(detectedCategory, sensitivityLevel)) {
+      console.log('save toxic message filtered by sensitivity', { detectedCategory, sensitivityLevel })
+      return new Response(JSON.stringify({ success: true, saved: false, filtered: true }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!
     const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!
     const supabase = createClient(supabaseUrl, serviceKey)
+
+    if (userId) {
+      const { data: sub } = await supabase
+        .from('subscriptions')
+        .select('plan_key, status, current_period_end')
+        .eq('user_id', userId)
+        .maybeSingle()
+      const now = new Date()
+      const isActivePaid = sub?.status === 'active' && sub?.current_period_end && new Date(sub.current_period_end) > now
+      const planKey = isActivePaid && (sub?.plan_key === 'monthly' || sub?.plan_key === 'yearly') ? sub.plan_key : 'basic'
+      const { data: plan } = await supabase
+        .from('subscription_plans')
+        .select('messages_per_month')
+        .eq('plan_key', planKey)
+        .single()
+      const limit = plan?.messages_per_month ?? 10
+      if (limit >= 0) {
+        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
+        const { count } = await supabase
+          .from('toxic_messages')
+          .select('*', { count: 'exact', head: true })
+          .eq('user_id', userId)
+          .gte('created_at', startOfMonth)
+        if ((count ?? 0) >= limit) {
+          return new Response(JSON.stringify({ success: false, limit_reached: true, messages_per_month: limit }), {
+            status: 200,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          })
+        }
+      }
+    }
+
+    console.log('save toxic message', { messageTextLen: messageText.length, detectedCategory, sensitivityLevel })
 
     const detectedWord = typeof body.detected_word === 'string' ? body.detected_word.trim().slice(0, 200) : null
     const row = {

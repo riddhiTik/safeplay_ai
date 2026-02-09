@@ -65,6 +65,7 @@ serve(async (req) => {
       const sub = await stripe.subscriptions.retrieve(subscriptionId)
       const priceId = sub.items.data[0]?.price?.id ?? null
       const periodEnd = sub.current_period_end ? new Date(sub.current_period_end * 1000).toISOString() : null
+      const planKey = (sub.metadata?.plan_key === 'yearly' ? 'yearly' : 'monthly') as string
 
       const { error } = await supabase.from('subscriptions').upsert(
         {
@@ -74,6 +75,7 @@ serve(async (req) => {
           status: sub.status,
           current_period_end: periodEnd,
           stripe_price_id: priceId,
+          plan_key: planKey,
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'user_id' }
@@ -86,11 +88,13 @@ serve(async (req) => {
       const sub = event.data.object as Stripe.Subscription
       const priceId = sub.items.data[0]?.price?.id ?? null
       const periodEnd = sub.current_period_end ? new Date(sub.current_period_end * 1000).toISOString() : null
+      const planKey = (sub.metadata?.plan_key === 'yearly' ? 'yearly' : 'monthly') as string
 
       const { error } = await supabase.from('subscriptions').update({
         status: sub.status,
         current_period_end: periodEnd,
         stripe_price_id: priceId,
+        plan_key: planKey,
         updated_at: new Date().toISOString(),
       }).eq('stripe_subscription_id', sub.id)
       if (error) {

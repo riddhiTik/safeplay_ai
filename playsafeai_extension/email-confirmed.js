@@ -1,15 +1,23 @@
-function run() {
-    var hash = window.location.hash || '';
+function parseParams(searchOrHash) {
     var params = {};
-    hash.replace(/^#/, '').split('&').forEach(function(pair) {
+    var str = (searchOrHash || '').replace(/^[?#]/, '');
+    str.split('&').forEach(function(pair) {
         var idx = pair.indexOf('=');
         if (idx !== -1) {
-            params[decodeURIComponent(pair.slice(0, idx))] = decodeURIComponent(pair.slice(idx + 1));
+            params[decodeURIComponent(pair.slice(0, idx).replace(/\+/g, ' '))] = decodeURIComponent((pair.slice(idx + 1) || '').replace(/\+/g, ' '));
         }
     });
+    return params;
+}
+
+function run() {
+    var queryParams = parseParams(window.location.search);
+    var hashParams = parseParams(window.location.hash);
+    var params = Object.assign({}, queryParams, hashParams);
     var accessToken = params.access_token;
     var type = params.type;
     var errorDesc = params.error_description;
+    var errorCode = params.error_code;
 
     var headerDesc = document.getElementById('header-desc');
     var recoveryForm = document.getElementById('recovery-form');
@@ -19,9 +27,41 @@ function run() {
     var invalidText = document.querySelector('#invalid-state .state-message p');
 
     if (params.error || params.error_code || params.error_description) {
-        if (headerDesc) headerDesc.textContent = 'Link invalid or expired';
-        if (invalidText) invalidText.textContent = errorDesc || 'This link is invalid or has expired. Request a new link from the extension.';
+        if (headerDesc) headerDesc.textContent = 'Sign-in issue';
+        var message = errorDesc || 'This link is invalid or has expired. Request a new link from the extension.';
+        var isStateError = errorCode === 'bad_oauth_callback' || (errorDesc && (errorDesc.indexOf('state') !== -1 || errorDesc.indexOf('OAuth') !== -1));
+        if (isStateError) {
+            message = 'Google sign-in could not complete (security state was missing or invalid). Add the redirect URL below to Supabase, then try again.';
+        }
+        var msgEl = document.getElementById('invalid-state-message');
+        if (msgEl) msgEl.textContent = message;
+        if (invalidText) invalidText.textContent = message;
         if (invalidState) invalidState.style.display = 'block';
+        if (isStateError) {
+            var fixEl = document.getElementById('invalid-state-fix');
+            var urlDisplay = document.getElementById('redirect-url-display');
+            var copyBtn = document.getElementById('copy-redirect-url-btn');
+            if (fixEl) fixEl.style.display = 'block';
+            var redirectUrl = null;
+            if (typeof chrome !== 'undefined' && chrome.identity && chrome.identity.getRedirectURL) {
+                redirectUrl = chrome.identity.getRedirectURL();
+            } else if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id) {
+                redirectUrl = 'https://' + chrome.runtime.id + '.chromiumapp.org/';
+            }
+            if (urlDisplay && redirectUrl) {
+                urlDisplay.textContent = redirectUrl;
+                if (copyBtn) {
+                    copyBtn.onclick = function() {
+                        navigator.clipboard.writeText(redirectUrl).then(function() {
+                            copyBtn.textContent = 'Copied!';
+                            setTimeout(function() { copyBtn.textContent = 'Copy redirect URL'; }, 2000);
+                        }).catch(function() {
+                            copyBtn.textContent = 'Select and copy the URL above';
+                        });
+                    };
+                }
+            }
+        }
         return;
     }
 
@@ -81,7 +121,20 @@ function run() {
     }
 
     if ((type === 'signup' || type === 'email') && accessToken) {
+        completeOAuthSignIn(params);
         if (headerDesc) headerDesc.textContent = 'Email confirmed';
+        if (confirmedState) confirmedState.style.display = 'block';
+        document.getElementById('open-extension-confirmed').addEventListener('click', function(e) {
+            e.preventDefault();
+            try { chrome.runtime.sendMessage({ type: 'OPEN_POPUP' }); } catch (err) {}
+            window.close();
+        });
+        return;
+    }
+
+    if (accessToken && !params.error) {
+        completeOAuthSignIn(params);
+        if (headerDesc) headerDesc.textContent = 'Sign-in successful';
         if (confirmedState) confirmedState.style.display = 'block';
         document.getElementById('open-extension-confirmed').addEventListener('click', function(e) {
             e.preventDefault();
@@ -93,6 +146,21 @@ function run() {
 
     if (headerDesc) headerDesc.textContent = 'Link invalid or expired';
     if (invalidState) invalidState.style.display = 'block';
+}
+
+function completeOAuthSignIn(params) {
+    var accessToken = params.access_token;
+    var refreshToken = params.refresh_token;
+    var expiresIn = parseInt(params.expires_in, 10) || 3600;
+    if (!accessToken || typeof chrome === 'undefined' || !chrome.runtime || !chrome.runtime.sendMessage) return;
+    try {
+        chrome.runtime.sendMessage({
+            type: 'OAUTH_CALLBACK',
+            access_token: accessToken,
+            refresh_token: refreshToken || null,
+            expires_in: expiresIn
+        });
+    } catch (err) {}
 }
 
 if (document.readyState === 'loading') {
