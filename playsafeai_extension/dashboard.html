@@ -360,6 +360,17 @@
         .dashboard-content.active {
             display: block;
         }
+        .highly-toxic-section {
+            background: linear-gradient(135deg, #ffebee 0%, #ffcdd2 100%);
+            border: 2px solid #c62828;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 30px;
+        }
+        .highly-toxic-title {
+            color: #b71c1c !important;
+            font-size: 22px;
+        }
     </style>
 </head>
 <body>
@@ -453,6 +464,12 @@
                 <div class="stat-number" id="games-count">0</div>
                 <div class="stat-label">Games Monitored</div>
             </div>
+        </div>
+
+        <div id="highly-toxic-section" class="section highly-toxic-section">
+            <h2 class="section-title highly-toxic-title">High priority – real-time alerts</h2>
+            <p style="font-size: 13px; color: #666; margin-bottom: 12px;">Messages that triggered an email alert (self-harm, grooming, severe threats). Don’t miss these.</p>
+            <div id="highly-toxic-list" class="messages-list"></div>
         </div>
         
         <div class="section">

@@ -4,6 +4,21 @@ const SUPABASE_ANON_KEY = CONFIG.SUPABASE_ANON_KEY;
 
 const CATEGORY_LABELS = ['Sexual content', 'Suicidal', 'Drugs', 'Watch for Predator', 'Porn', 'Violence', 'Hate speech', 'Other', 'Uncategorized'];
 
+// Same patterns as background.js – messages that trigger real-time email alerts (self-harm, grooming, severe threats)
+const HIGHLY_TOXIC_PATTERNS = [
+    'kill yourself', 'kill urself', 'kys', 'end yourself', 'go die', 'go kill yourself',
+    'where do you live', "what's your address", 'whats your address',
+    'can we meet', 'send me your', 'give me your number',
+    'what city', 'which school', 'how old are you'
+];
+
+function isHighlyToxicMessage(msg) {
+    const text = ((msg.message_text || msg.full_message || '') + ' ' + (msg.detected_word || '')).toLowerCase();
+    return HIGHLY_TOXIC_PATTERNS.some(function (pattern) {
+        return text.includes(pattern.toLowerCase());
+    });
+}
+
 const SENSITIVITY_LEVEL_CATEGORIES = {
   1: ['Watch for Predator'],
   2: ['Suicidal', 'Watch for Predator'],
@@ -612,6 +627,73 @@ function processMessages(messages) {
         ? messages.filter(msg => ((msg.detected_category || '').trim() || 'Uncategorized') === selectedCategory)
         : messages;
     renderMessagesTable(filtered.slice(0, 100));
+
+    const highlyToxic = messages.filter(isHighlyToxicMessage);
+    renderHighlyToxicSection(highlyToxic);
+}
+
+function renderHighlyToxicSection(tableMessages) {
+    const container = document.getElementById('highly-toxic-list');
+    if (!container) return;
+    container.innerHTML = '';
+
+    if (tableMessages.length === 0) {
+        container.innerHTML = '<div class="empty-state">No high-priority alerts in this period.</div>';
+        return;
+    }
+
+    const table = document.createElement('table');
+    table.className = 'messages-table';
+    const showSendMail = userPlan && userPlan.email_report;
+    const thead = document.createElement('thead');
+    thead.innerHTML = `
+        <tr>
+            <th>Time</th>
+            <th>Game</th>
+            <th>Message</th>
+            <th>Username</th>
+            <th>Detected Word</th>
+            <th>Category</th>
+            <th>Source URL</th>
+            ${showSendMail ? '<th>Send mail</th>' : ''}
+        </tr>
+    `;
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    tableMessages.forEach(function (msg) {
+        const date = new Date(msg.created_at);
+        const timeStr = date.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const messageText = escapeHtml(msg.message_text || msg.full_message || 'No content');
+        const truncatedMessage = messageText.length > 100 ? messageText.substring(0, 100) + '...' : messageText;
+        const url = msg.url || msg.source_url || '#';
+        const urlDisplay = url.length > 40 ? url.substring(0, 40) + '...' : url;
+        const msgId = msg.id || '';
+        const sendMailCell = showSendMail
+            ? '<td class="table-send-mail"><button type="button" class="send-mail-btn" data-message-id="' + escapeHtml(msgId) + '" title="Send this message as email to your account">Send mail</button></td>'
+            : '';
+        const row = document.createElement('tr');
+        row.innerHTML = `
+            <td class="table-time">${timeStr}</td>
+            <td class="table-game">${escapeHtml(msg.game_name || 'Unknown')}</td>
+            <td class="table-message" title="${messageText}">${truncatedMessage}</td>
+            <td class="table-username">${escapeHtml(msg.username || 'Unknown')}</td>
+            <td><span class="badge table-detected">${escapeHtml((msg.detected_word || msg.message_text || msg.full_message || '').trim() || 'N/A')}</span></td>
+            <td><span class="badge category-badge ${getCategoryBadgeClass(msg.detected_category)}">${escapeHtml((msg.detected_category || '').trim() || 'Uncategorized')}</span></td>
+            <td class="table-url"><a href="${escapeHtml(url)}" target="_blank" title="${escapeHtml(url)}">${escapeHtml(urlDisplay)}</a></td>
+            ${sendMailCell}
+        `;
+        tbody.appendChild(row);
+    });
+
+    tbody.querySelectorAll('.send-mail-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            const id = this.getAttribute('data-message-id');
+            if (id) sendMailForMessage(id, this);
+        });
+    });
+    table.appendChild(tbody);
+    container.appendChild(table);
 }
 
 function getCategoryBadgeClass(cat) {
