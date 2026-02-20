@@ -1,13 +1,13 @@
-# Chrome Web Store Listing for PlaySafeAI
+# Chrome Web Store Listing for SentryPlus AI
 
 ## Extension Name
-PlaySafeAI - Child Safety Monitor
+SentryPlus AI - Child Safety Monitor
 
 ## Short Description (132 characters max)
 Automatically detects toxic, predatory, and inappropriate content in online games and reports to parents.
 
 ## Detailed Description
-PlaySafeAI is a comprehensive child safety monitoring system that protects children from harmful online content while gaming.
+SentryPlus AI is a comprehensive child safety monitoring system that protects children from harmful online content while gaming.
 
 **Key Features:**
 • **Real-time Toxicity Detection**: Uses advanced AI to detect toxic, predatory, manipulative, and sexual content
@@ -41,7 +41,7 @@ PlaySafeAI is a comprehensive child safety monitoring system that protects child
 • Chat applications and forums
 • Any website with text content
 
-Keep your children safe online with PlaySafeAI - the intelligent guardian for digital playtime.
+Keep your children safe online with SentryPlus AI - the intelligent guardian for digital playtime.
 
 ## Category
 Productivity

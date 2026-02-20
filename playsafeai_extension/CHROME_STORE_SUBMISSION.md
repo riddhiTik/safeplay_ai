@@ -38,7 +38,7 @@
 3. **Fill in the store listing:**
 
 ### Basic Information
-- **Item name**: PlaySafeAI - Child Safety Monitor
+- **Item name**: SentryPlus AI - Child Safety Monitor
 - **Short description**: Automatically detects toxic, predatory, and inappropriate content in online games and reports to parents.
 - **Detailed description**: [Use content from `store-listing.md`]
 

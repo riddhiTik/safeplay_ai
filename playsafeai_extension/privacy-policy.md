@@ -1,9 +1,9 @@
-# Privacy Policy for PlaySafeAI
+# Privacy Policy for SentryPlus AI
 
 **Effective Date:** [Current Date]
 
 ## Introduction
-PlaySafeAI ("we," "our," or "us") is committed to protecting the privacy and safety of children and families. This Privacy Policy explains how we collect, use, and protect information when you use our Chrome extension and related services.
+SentryPlus AI ("we," "our," or "us") is committed to protecting the privacy and safety of children and families. This Privacy Policy explains how we collect, use, and protect information when you use our Chrome extension and related services.
 
 ## Information We Collect
 

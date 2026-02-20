@@ -1,9 +1,9 @@
 // Runs in content script context after fp.umd.min.js. Sets visitor_id for anonymous users.
 (function() {
   'use strict';
-  console.log('[SafePlayAI] fingerprint-init.js running');
+  console.log('[SentryPlusAI] fingerprint-init.js running');
   if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) {
-    console.warn('[SafePlayAI] fingerprint-init: no chrome.storage');
+    console.warn('[SentryPlusAI] fingerprint-init: no chrome.storage');
     return;
   }
   chrome.storage.local.get(['safeplayai_visitor_id', 'safeplayai_auth_token'], function(r) {
@@ -13,7 +13,7 @@
     }
     var F = typeof window !== 'undefined' && (window.FingerprintJS || window.Fingerprintjs);
     if (!F || typeof F.load !== 'function') {
-      console.warn('[SafePlayAI] fingerprint-init: FingerprintJS not found on window');
+      console.warn('[SentryPlusAI] fingerprint-init: FingerprintJS not found on window');
       return;
     }
     F.load().then(function(fp) { return fp.get(); }).then(function(result) {
@@ -21,15 +21,15 @@
         var vid = String(result.visitorId).trim();
         if (vid) {
           chrome.storage.local.set({ safeplayai_visitor_id: vid });
-          console.log('[SafePlayAI] visitor_id set (FingerprintJS):', vid.substring(0, 12) + '...');
+          console.log('[SentryPlusAI] visitor_id set (FingerprintJS):', vid.substring(0, 12) + '...');
         } else {
-          console.warn('[SafePlayAI] fingerprint-init: visitorId empty');
+          console.warn('[SentryPlusAI] fingerprint-init: visitorId empty');
         }
       } else {
-        console.warn('[SafePlayAI] fingerprint-init: no visitorId in result');
+        console.warn('[SentryPlusAI] fingerprint-init: no visitorId in result');
       }
     }).catch(function(e) {
-      console.warn('[SafePlayAI] FingerprintJS get error:', e);
+      console.warn('[SentryPlusAI] FingerprintJS get error:', e);
     });
   });
 })();
