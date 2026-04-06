@@ -123,6 +123,10 @@ function openSettings() {
     chrome.tabs.create({ url: 'https://riddhiTik.github.io/safeplayai-privacy/' });
 }
 
+function openSupport() {
+    chrome.tabs.create({ url: chrome.runtime.getURL('support.html') });
+}
+
 // Fetch user-specific or anonymous stats from Supabase
 async function fetchUserStats() {
     if (currentUser && authToken) {
@@ -1026,6 +1030,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     
     const dashboardButton = document.getElementById('dashboard-button');
     const adminDashboardButton = document.getElementById('admin-dashboard-button');
+    const supportButton = document.getElementById('support-button');
     const settingsButton = document.getElementById('settings-button');
     
     if (dashboardButton) {
@@ -1033,6 +1038,9 @@ document.addEventListener('DOMContentLoaded', async function() {
     }
     if (adminDashboardButton) {
         adminDashboardButton.addEventListener('click', openAdminDashboard);
+    }
+    if (supportButton) {
+        supportButton.addEventListener('click', openSupport);
     }
     if (settingsButton) {
         settingsButton.addEventListener('click', openSettings);
