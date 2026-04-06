@@ -116,3 +116,4 @@ test_*.sql
 
 content-bundle.js
 *.md
+.vercel
