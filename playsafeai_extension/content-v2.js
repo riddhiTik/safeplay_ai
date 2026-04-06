@@ -11,6 +11,12 @@
 (function () {
   "use strict";
 
+  if (window.__safeplayaiMonitorLoaded) {
+    console.log("[SafePlayAI] Monitor already loaded on this page, skipping duplicate init.");
+    return;
+  }
+  window.__safeplayaiMonitorLoaded = true;
+
   console.log("[SafePlayAI] 🎮 Starting Chat Toxicity Monitor v6...");
 
   function isPaymentOrCheckoutPage() {

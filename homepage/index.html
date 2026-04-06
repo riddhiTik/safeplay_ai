@@ -10,10 +10,10 @@
 <body>
   <header class="hero">
     <nav class="nav container">
-      <div class="brand">
+      <a class="brand brand-link" href="index.html" aria-label="Go to homepage">
         <div class="brand-dot"></div>
         <span>SentryPlus AI</span>
-      </div>
+      </a>
       <div class="hero-actions">
         <a class="btn btn-secondary" href="support.html">Support</a>
         <a class="btn btn-secondary" href="#install">Get Extension</a>
@@ -28,6 +28,7 @@
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="#install">Install on Chrome</a>
+        <a class="btn btn-secondary" href="#manual-install">Manual Install</a>
         <a class="btn btn-secondary" href="#features">Explore Features</a>
       </div>
     </div>
@@ -80,7 +81,24 @@
         <h2>Start protecting your child today</h2>
         <p>Install SentryPlus AI and set up your parent dashboard in minutes.</p>
         <a class="btn btn-primary" href="#" aria-label="Chrome Web Store Link">Install from Chrome Web Store</a>
-        <p class="note">Replace this button link with your Chrome Web Store URL.</p>
+        <p class="note">If the Web Store version is pending review, use manual install below.</p>
+      </div>
+    </section>
+
+    <section id="manual-install" class="section container">
+      <h2>Manual install (ZIP)</h2>
+      <p class="center-text">
+        Download the extension ZIP and add it to Chrome in developer mode.
+      </p>
+      <div class="manual-install-box">
+        <a class="btn btn-primary" href="https://github.com/riddhiTik/safeplay_ai/raw/main/safeplayai-extension-v2.0.1.zip">Download Extension ZIP</a>
+        <ol class="manual-steps">
+          <li>Download and extract the ZIP to a folder on your computer.</li>
+          <li>Open Chrome and go to <code>chrome://extensions</code>.</li>
+          <li>Turn on <strong>Developer mode</strong> (top-right).</li>
+          <li>Click <strong>Load unpacked</strong> and select the extracted folder.</li>
+          <li>Pin <strong>SentryPlus AI</strong> from the toolbar and sign in.</li>
+        </ol>
       </div>
     </section>
 

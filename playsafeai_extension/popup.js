@@ -17,6 +17,46 @@ let currentUser = null;
 let authToken = null;
 let hasActiveSubscription = false;
 
+const INJECT_SCRIPT_FILES = [
+    'libs/fp.umd.min.js',
+    'fingerprint-init.js',
+    'content-v2.js'
+];
+
+function isRestrictedTabUrl(url) {
+    if (!url || typeof url !== 'string') return true;
+    return (
+        url.startsWith('chrome://') ||
+        url.startsWith('chrome-extension://') ||
+        url.startsWith('edge://') ||
+        url.startsWith('about:') ||
+        url.startsWith('view-source:')
+    );
+}
+
+async function ensureMonitoringInjectedIntoActiveTab() {
+    return new Promise((resolve) => {
+        chrome.tabs.query({ active: true, currentWindow: true }, async function(tabs) {
+            try {
+                const tab = tabs && tabs[0];
+                if (!tab || !tab.id || isRestrictedTabUrl(tab.url)) {
+                    resolve(false);
+                    return;
+                }
+                await chrome.scripting.executeScript({
+                    target: { tabId: tab.id },
+                    files: INJECT_SCRIPT_FILES
+                });
+                console.log('[SentryPlusAI Popup] Injected monitoring scripts into active tab:', tab.id);
+                resolve(true);
+            } catch (error) {
+                console.warn('[SentryPlusAI Popup] Could not inject monitoring scripts:', error && error.message ? error.message : error);
+                resolve(false);
+            }
+        });
+    });
+}
+
 // FingerprintJS visitor_id for anonymous users (no login) - load from extension lib (CSP-safe)
 function getFingerprintScriptUrl() {
     return chrome.runtime.getURL('libs/fp.umd.min.js');
@@ -776,6 +816,8 @@ function updateStripeTestSection() {
 
 // Attach event listeners to buttons
 document.addEventListener('DOMContentLoaded', async function() {
+    await ensureMonitoringInjectedIntoActiveTab();
+
     await loadAuthState();
     hasActiveSubscription = await getSubscriptionStatus();
     persistSubscriptionToStorage(hasActiveSubscription);
@@ -788,6 +830,7 @@ document.addEventListener('DOMContentLoaded', async function() {
     if (!currentUser || !authToken) {
         await ensureVisitorId();
     }
+    requestStats();
     await fetchUserStats();
     fetchToxicMessagesByGame();
     setInterval(function() {
