@@ -388,9 +388,156 @@
         .game-count {
             color: var(--danger);
         }
+        .games-grid {
+            gap: 14px;
+        }
+        .game-card {
+            background: linear-gradient(160deg, rgba(20, 32, 66, 0.95), rgba(14, 24, 51, 0.95)) !important;
+            border: 1px solid rgba(92, 200, 255, 0.2) !important;
+            border-left: 3px solid rgba(92, 200, 255, 0.55) !important;
+            border-radius: 12px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+        }
+        .game-name {
+            color: #cfe7ff !important;
+            font-size: 13px;
+            font-weight: 600;
+            letter-spacing: 0.01em;
+        }
+        .game-count {
+            color: #ff6f6a !important;
+            font-size: 30px;
+            line-height: 1.1;
+            font-weight: 800;
+        }
+        .category-filter label {
+            color: #c9dcff !important;
+            font-weight: 600;
+        }
+        #category-filter-select {
+            background: rgba(13, 25, 54, 0.95) !important;
+            color: #e4efff !important;
+            border: 1px solid rgba(92, 200, 255, 0.26) !important;
+        }
         .highly-toxic-section {
             background: rgba(164, 35, 35, 0.12) !important;
             border-color: #9d2f2f !important;
+        }
+        .messages-list {
+            max-height: 620px;
+            overflow: auto;
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            border-radius: 12px;
+            background: rgba(5, 12, 28, 0.5);
+            scrollbar-width: thin;
+        }
+        .messages-table {
+            width: 100%;
+            table-layout: fixed;
+            border-collapse: separate;
+            border-spacing: 0;
+            background: transparent;
+            box-shadow: none;
+            min-width: 920px;
+        }
+        .messages-table thead {
+            background: linear-gradient(145deg, #162754, #0f1b3d) !important;
+            color: var(--text);
+        }
+        .messages-table th {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            font-size: 12px;
+            letter-spacing: 0.02em;
+            text-transform: uppercase;
+            color: #cfe2ff;
+            border-bottom: 1px solid var(--border);
+            padding: 12px 12px;
+            backdrop-filter: blur(2px);
+        }
+        .messages-table td {
+            padding: 12px 12px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            font-size: 13px;
+            color: #dce8ff;
+            line-height: 1.45;
+        }
+        .messages-table tbody tr {
+            transition: background-color 0.15s ease;
+        }
+        .messages-table tbody tr:nth-child(even) {
+            background: rgba(255, 255, 255, 0.02);
+        }
+        .messages-table tbody tr:hover {
+            background: rgba(92, 200, 255, 0.08) !important;
+        }
+        .table-time {
+            color: #adc1ea;
+            font-size: 12px;
+            font-weight: 500;
+            white-space: nowrap;
+        }
+        .table-game {
+            color: #63ceff !important;
+            font-weight: 700;
+        }
+        .table-message {
+            color: #f1f5ff;
+        }
+        .table-username {
+            color: #c7d5f5;
+        }
+        .table-url a {
+            color: #83d5ff;
+            text-decoration: none;
+            word-break: break-all;
+        }
+        .table-url a:hover {
+            color: #a9e3ff;
+            text-decoration: underline;
+        }
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            border-radius: 999px;
+            padding: 4px 9px;
+            font-size: 10px;
+            font-weight: 700;
+            line-height: 1;
+            border: 1px solid transparent;
+        }
+        .table-detected {
+            background: rgba(244, 67, 54, 0.18);
+            color: #ff9f98;
+            border-color: rgba(244, 67, 54, 0.45);
+        }
+        .category-badge {
+            font-size: 10px;
+            padding: 4px 8px;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+        }
+        .table-send-mail {
+            white-space: nowrap;
+        }
+        .send-mail-btn {
+            border-radius: 8px;
+            padding: 7px 12px;
+            font-weight: 600;
+            border: 1px solid var(--border);
+            background: rgba(92, 200, 255, 0.15);
+            color: #d9f2ff;
+        }
+        .send-mail-btn:hover:not(:disabled) {
+            background: rgba(92, 200, 255, 0.3);
+        }
+        @media (max-width: 900px) {
+            .messages-list {
+                max-height: 480px;
+            }
+            .messages-table {
+                min-width: 860px;
+            }
         }
     </style>
 </head>

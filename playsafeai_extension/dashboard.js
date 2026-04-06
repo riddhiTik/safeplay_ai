@@ -150,7 +150,9 @@ function getGoogleOAuthRedirectUrl() {
 }
 
 function buildGoogleAuthUrl(redirectTo) {
-    return SUPABASE_URL + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(redirectTo) + '&response_type=code&apikey=' + encodeURIComponent(SUPABASE_ANON_KEY);
+    // Use implicit token flow for Chrome extension OAuth callbacks.
+    // The dashboard parser expects access_token/refresh_token in the URL hash.
+    return SUPABASE_URL + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(redirectTo) + '&apikey=' + encodeURIComponent(SUPABASE_ANON_KEY);
 }
 
 async function signInWithGoogle() {
@@ -868,12 +870,12 @@ document.addEventListener('DOMContentLoaded', async function() {
     }
     const googleRedirectNote = document.getElementById('google-redirect-note');
     if (googleRedirectNote && chrome.identity && chrome.identity.getRedirectURL) {
-        googleRedirectNote.textContent = 'Redirect URLs (add both): ' + chrome.identity.getRedirectURL() + ' and chrome-extension://' + (chrome.runtime && chrome.runtime.id || '') + '/email-confirmed.html';
+        googleRedirectNote.textContent = 'Supabase Auth > URL Configuration > Redirect URLs: add ' + chrome.identity.getRedirectURL() + ' and (optional fallback) chrome-extension://' + (chrome.runtime && chrome.runtime.id || '') + '/email-confirmed.html';
     }
     const googleSiteUrlNote = document.getElementById('google-site-url-note');
     if (googleSiteUrlNote && typeof SUPABASE_URL === 'string' && SUPABASE_URL) {
-        var siteUrl = SUPABASE_URL.replace(/\/$/, '') + '/auth/v1/callback';
-        googleSiteUrlNote.textContent = 'Site URL must be: ' + siteUrl + ' (not example.com). In Google Cloud Console, Authorized redirect URIs must only be: ' + siteUrl;
+        var oauthCallback = SUPABASE_URL.replace(/\/$/, '') + '/auth/v1/callback';
+        googleSiteUrlNote.textContent = 'Supabase Site URL should be your website (e.g. https://www.sentrypulseai.com). In Google Cloud Console, Authorized redirect URI should be: ' + oauthCallback;
     }
     const sensitivitySelect = document.getElementById('sensitivity-level-select');
     if (sensitivitySelect) {

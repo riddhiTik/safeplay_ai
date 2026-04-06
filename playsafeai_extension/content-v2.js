@@ -57,8 +57,26 @@
   let currentScanAbortController = null;  // For cancelling ongoing scans
   let pagesScanned = 0;
   let incidentsToday = 0;
-  const SCAN_INTERVAL = 2000;  // 2 seconds for rapid detection
+  const SCAN_INTERVAL = 10000;  // 10 seconds to avoid API overuse/rate limits
   let lastAiRateLimitUntil = 0;  // Skip AI until this time (ms) after 429
+  let urlCheckInterval = null;
+  let periodicScanInterval = null;
+
+  function stopMonitoring(reason) {
+    if (urlCheckInterval) {
+      clearInterval(urlCheckInterval);
+      urlCheckInterval = null;
+    }
+    if (periodicScanInterval) {
+      clearInterval(periodicScanInterval);
+      periodicScanInterval = null;
+    }
+    if (currentScanAbortController) {
+      try { currentScanAbortController.abort(); } catch (_) {}
+    }
+    isScanning = false;
+    console.warn("[SafePlayAI] Monitoring stopped:", reason || "unknown");
+  }
 
   // ============================================================================
   // AI API
@@ -77,7 +95,19 @@
           { type: 'GROQ_API_CALL', prompt, maxTokens },
           (response) => {
             if (chrome.runtime.lastError) {
-              console.error("[SafePlayAI] ❌ Runtime error:", chrome.runtime.lastError.message);
+              const errMsg = String(chrome.runtime.lastError.message || "");
+              if (errMsg.includes("Extension context invalidated")) {
+                stopMonitoring("extension context invalidated");
+              }
+              if (
+                errMsg.includes("message channel closed before a response") ||
+                errMsg.includes("Receiving end does not exist") ||
+                errMsg.includes("Extension context invalidated")
+              ) {
+                console.warn("[SafePlayAI] Runtime channel warning:", errMsg);
+              } else {
+                console.error("[SafePlayAI] ❌ Runtime error:", errMsg);
+              }
               resolve(null);
               return;
             }
@@ -416,7 +446,7 @@ Answer with numbers only, no explanation.`;
     
     const confirmed = [];
     
-    if (response && !response.toUpperCase().includes('NONE')) {
+    if (typeof response === 'string' && !response.toUpperCase().includes('NONE')) {
       console.log("[SafePlayAI] 🤖 AI RESPONSE:", response);
       
       // Extract numbers from response
@@ -783,7 +813,7 @@ Answer with numbers only, no explanation.`;
     }
     
     // Cap AI batch to stay under Groq TPM (e.g. 6000/min) and reduce false positives
-    const MAX_AI_BATCH = 25;
+    const MAX_AI_BATCH = 8;
     const toSend = needsAICheck.slice(0, MAX_AI_BATCH);
     console.log(`[SafePlayAI] 🧪 AI checking ${toSend.length} messages (max ${MAX_AI_BATCH}, ${messages.length - needsAICheck.length} already detected locally)...`);
     
@@ -818,7 +848,7 @@ There are exactly ${N} messages. Reply with exactly ${N} lines, one per message,
 Example for ${N} messages:
 ${exampleLines}`;
 
-    const aiResponse = await askAI(prompt, Math.max(400, toSend.length * 25));
+    const aiResponse = await askAI(prompt, Math.min(140, Math.max(80, toSend.length * 12)));
     
     // 429 rate limit: back off for 60s
     if (aiResponse && aiResponse._rateLimit) {
@@ -1252,8 +1282,8 @@ ${exampleLines}`;
       
       // Check for toxic content in batches with PARALLELISM - OPTIMIZED FOR SPEED
       if (textElements.length > 0) {
-        const batchSize = 1000; // Large batches for efficiency
-        const maxParallelBatches = 10; // INCREASED to 10 parallel batches for faster processing
+        const batchSize = 120; // Smaller batches reduce token bursts
+        const maxParallelBatches = 1; // Serialize batches to avoid Groq TPM spikes
         let toxicCount = 0;
         const totalBatches = Math.ceil(textElements.length / batchSize);
         
@@ -1373,6 +1403,11 @@ ${exampleLines}`;
         console.log(`[SafePlayAI] ℹ️ No text elements to check`);
       }
     } catch (error) {
+      const msg = String((error && error.message) || error || "");
+      if (msg.includes("Extension context invalidated")) {
+        stopMonitoring("extension context invalidated while scanning");
+        return;
+      }
       console.error("[SafePlayAI] Error scanning page text:", error);
     }
   }
@@ -1419,8 +1454,8 @@ ${exampleLines}`;
     
     // STEP 2: Send ALL messages to AI in parallel batches of 1000 - OPTIMIZED FOR SPEED
     if (allNewMessages.length > 0) {
-      const batchSize = 1000; // Large batches for efficiency
-        const maxParallelBatches = 10; // INCREASED to 10 parallel batches for faster processing
+      const batchSize = 120; // Smaller batches reduce token bursts
+        const maxParallelBatches = 1; // Serialize batches to avoid Groq TPM spikes
         const totalBatches = Math.ceil(allNewMessages.length / batchSize);
         
         console.log(`[SafePlayAI] 🚀 RAPID SCAN: Processing ${totalBatches} chat message batches (${maxParallelBatches} parallel, ${batchSize} items per batch)`);
@@ -1700,7 +1735,7 @@ ${exampleLines}`;
   mainScan();
   
   // Monitor for URL changes (for SPA navigation) - FASTER CHECKING
-  let urlCheckInterval = setInterval(() => {
+  urlCheckInterval = setInterval(() => {
     const currentURL = window.location.href;
     if (currentURL !== lastURL && lastURL !== '') {
       console.log("[SafePlayAI] 🔄 URL change detected via interval check");
@@ -1716,12 +1751,12 @@ ${exampleLines}`;
   }, 500); // Check every 500ms for faster URL change detection
   
   // Then scan every 10 seconds
-  setInterval(() => {
+  periodicScanInterval = setInterval(() => {
     // Only scan if URL hasn't changed (mainScan will handle URL changes)
     if (window.location.href === lastURL && !isScanning) {
       mainScan();
     }
   }, SCAN_INTERVAL);
-  console.log("[SafePlayAI] ⚡ RAPID MODE: Scanning every", SCAN_INTERVAL/1000, "seconds");
+  console.log("[SafePlayAI] ⚡ SCAN MODE: Scanning every", SCAN_INTERVAL/1000, "seconds");
 
 })();

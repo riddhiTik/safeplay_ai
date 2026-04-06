@@ -30,6 +30,25 @@ function run() {
         if (headerDesc) headerDesc.textContent = 'Sign-in issue';
         var message = errorDesc || 'This link is invalid or has expired. Request a new link from the extension.';
         var isStateError = errorCode === 'bad_oauth_callback' || (errorDesc && (errorDesc.indexOf('state') !== -1 || errorDesc.indexOf('OAuth') !== -1));
+        var hasTokens = !!accessToken;
+
+        // Some providers can still return usable tokens in the hash while Supabase reports a state warning.
+        // If tokens are present, complete extension sign-in and show success state.
+        if (hasTokens) {
+            completeOAuthSignIn(params);
+            if (headerDesc) headerDesc.textContent = 'Sign-in successful';
+            if (confirmedState) confirmedState.style.display = 'block';
+            var openConfirmed = document.getElementById('open-extension-confirmed');
+            if (openConfirmed) {
+                openConfirmed.addEventListener('click', function(e) {
+                    e.preventDefault();
+                    try { chrome.runtime.sendMessage({ type: 'OPEN_POPUP' }); } catch (err) {}
+                    window.close();
+                });
+            }
+            return;
+        }
+
         if (isStateError) {
             message = 'Google sign-in could not complete (security state was missing or invalid). Add the redirect URL below to Supabase, then try again.';
         }

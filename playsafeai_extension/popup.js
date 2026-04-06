@@ -389,7 +389,9 @@ function getGoogleOAuthRedirectUrl() {
 }
 
 function buildGoogleAuthUrl(redirectTo) {
-    return SUPABASE_URL + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(redirectTo) + '&response_type=code&apikey=' + encodeURIComponent(SUPABASE_ANON_KEY);
+    // Use implicit token flow for Chrome extension OAuth callbacks.
+    // The popup parser expects access_token/refresh_token in the URL hash.
+    return SUPABASE_URL + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(redirectTo) + '&apikey=' + encodeURIComponent(SUPABASE_ANON_KEY);
 }
 
 async function signInWithGoogle() {
