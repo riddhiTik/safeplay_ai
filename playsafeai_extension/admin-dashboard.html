@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SafePlayAI - Admin Dashboard</title>
+    <link rel="stylesheet" href="theme.css">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -115,6 +116,21 @@
         .admin-content.active { display: block; }
         .auth-container { display: none; }
         .auth-container.active { display: block; }
+        body {
+            background: radial-gradient(circle at 20% 10%, #1b2d63, var(--bg) 45%);
+            color: var(--text);
+        }
+        .container {
+            background: rgba(18, 28, 56, 0.92);
+            border: 1px solid var(--border);
+        }
+        .user-header h1,
+        .section-title {
+            color: var(--primary) !important;
+        }
+        .admin-form label {
+            color: var(--text);
+        }
     </style>
 </head>
 <body>

@@ -1,1 +1,38 @@
-{"manifest_version":3,"name":"SentryPlus AI - Child Safety Monitor","version":"2.0","description":"Universal chat monitor for gaming websites. Automatically detects toxic content and highlights it in red.","permissions":["activeTab","scripting","notifications","storage","identity"],"action":{"default_popup":"popup.html","default_icon":{"16":"icon128.png","48":"icon128.png","128":"icon128.png"}},"background":{"service_worker":"background.js"},"content_scripts":[{"matches":["<all_urls>"],"js":["libs/fp.umd.min.js","fingerprint-init.js","content-v2.js"],"run_at":"document_idle"}],"web_accessible_resources":[{"resources":["get-visitor-id.js","libs/fp.umd.min.js","libs/tf.min.js","libs/toxicity.min.js","libs/tesseract.min.js","smart-dom-analyzer.js","dashboard.html","admin-dashboard.html","stripe-success.html","stripe-cancel.html","reset-password.html","email-confirmed.html"],"matches":["<all_urls>"]}],"host_permissions":["<all_urls>"]}
+{
+    "manifest_version": 3,
+    "name": "SentryPlus AI - Child Safety Monitor",
+    "version": "2.0",
+    "description": "SentryPlus AI detects toxic content on web pages and flags activity in the extension dashboard.",
+    "permissions": [
+        "notifications",
+        "storage",
+        "identity"
+    ],
+    "action": {
+        "default_popup": "popup.html",
+        "default_icon": {
+            "16": "icon128.png",
+            "48": "icon128.png",
+            "128": "icon128.png"
+        }
+    },
+    "background": {
+        "service_worker": "background.js"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "libs/fp.umd.min.js",
+                "fingerprint-init.js",
+                "content-v2.js"
+            ],
+            "run_at": "document_idle"
+        }
+    ],
+    "host_permissions": [
+        "<all_urls>"
+    ]
+}

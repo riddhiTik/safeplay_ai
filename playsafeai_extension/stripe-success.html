@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SafePlayAI - Payment Successful</title>
+    <link rel="stylesheet" href="theme.css">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -42,6 +43,21 @@
             border-radius: 8px;
             font-weight: bold;
             margin-bottom: 24px;
+        }
+        body {
+            background: radial-gradient(circle at 20% 10%, #1b2d63, var(--bg) 45%);
+            color: var(--text);
+        }
+        .container {
+            background: rgba(18, 28, 56, 0.92);
+            border: 1px solid var(--border);
+        }
+        .header h1 { color: var(--primary); }
+        .message { color: var(--text); }
+        .badge {
+            background: rgba(81, 207, 102, 0.2);
+            border: 1px solid var(--success);
+            color: #b7ffd2;
         }
     </style>
 </head>

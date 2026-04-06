@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SentryPlus AI - Parent Dashboard</title>
+    <link rel="stylesheet" href="theme.css">
     <style>
         * {
             margin: 0;
@@ -370,6 +371,26 @@
         .highly-toxic-title {
             color: #b71c1c !important;
             font-size: 22px;
+        }
+        body {
+            background: radial-gradient(circle at 20% 10%, #1b2d63, var(--bg) 45%);
+            color: var(--text);
+        }
+        .container {
+            background: rgba(18, 28, 56, 0.92);
+            border: 1px solid var(--border);
+        }
+        .header h1,
+        .section-title,
+        .table-game {
+            color: var(--primary) !important;
+        }
+        .game-count {
+            color: var(--danger);
+        }
+        .highly-toxic-section {
+            background: rgba(164, 35, 35, 0.12) !important;
+            border-color: #9d2f2f !important;
         }
     </style>
 </head>

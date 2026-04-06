@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Game Settings - SafePlayAI</title>
+    <link rel="stylesheet" href="theme.css">
     <style>
         * {
             margin: 0;
@@ -286,6 +287,29 @@
         .empty-state h3 {
             margin-bottom: 10px;
             color: #666;
+        }
+        body {
+            background: radial-gradient(circle at 20% 10%, #1b2d63, var(--bg) 45%);
+            color: var(--text);
+        }
+        .container {
+            background: rgba(18, 28, 56, 0.92);
+            border: 1px solid var(--border);
+        }
+        .header h1,
+        .form-section h3,
+        .tab.active {
+            color: var(--primary) !important;
+        }
+        .tabs {
+            border-bottom-color: var(--border);
+        }
+        .tab.active {
+            border-bottom-color: var(--primary);
+        }
+        .game-card.custom {
+            background: #101c3f;
+            border-color: var(--primary);
         }
     </style>
 </head>
