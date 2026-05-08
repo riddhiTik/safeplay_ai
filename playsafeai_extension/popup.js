@@ -202,12 +202,14 @@ async function fetchUserStats() {
             currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
             updateDisplay();
         }
+        savePopupCache();
         return;
     }
     const visitorId = await ensureVisitorId();
     if (!visitorId) {
         currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
         updateDisplay();
+        savePopupCache();
         return;
     }
     try {
@@ -232,6 +234,7 @@ async function fetchUserStats() {
         currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
         updateDisplay();
     }
+    savePopupCache();
 }
 
 // Fetch toxic messages by game (user when logged in, anonymous by visitor_id)
@@ -521,6 +524,7 @@ async function signOut() {
         authToken = null;
         currentUser = null;
         await clearAuthState();
+        chrome.storage.local.remove(POPUP_CACHE_KEY);
         currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
         updateDisplay();
         updateToxicMessagesDisplay({});
@@ -661,6 +665,74 @@ function persistSubscriptionToStorage(active) {
 let subscriptionPlans = [];
 let userPlan = null;
 let isAdmin = false;
+const POPUP_CACHE_KEY = 'safeplayai_popup_cache_v1';
+
+function setAuthDetectionLoading(isLoading) {
+    const authContainer = document.getElementById('auth-container');
+    if (!authContainer) return;
+
+    let loadingEl = document.getElementById('auth-detection-loading');
+    if (isLoading) {
+        if (!loadingEl) {
+            loadingEl = document.createElement('div');
+            loadingEl.id = 'auth-detection-loading';
+            loadingEl.style.cssText = [
+                'font-size: 11px',
+                'opacity: 0.9',
+                'padding: 10px 12px',
+                'margin: 0 0 12px 0',
+                'background: var(--card)',
+                'border: 1px solid var(--border)',
+                'border-radius: 10px'
+            ].join(';');
+            authContainer.insertBefore(loadingEl, authContainer.firstChild);
+        }
+        loadingEl.textContent = 'Detecting logged in user...';
+        authContainer.style.opacity = '0.95';
+    } else {
+        if (loadingEl) loadingEl.remove();
+        authContainer.style.opacity = '1';
+    }
+}
+
+function loadPopupCache() {
+    return new Promise((resolve) => {
+        chrome.storage.local.get([POPUP_CACHE_KEY], (result) => {
+            const cache = result && result[POPUP_CACHE_KEY] ? result[POPUP_CACHE_KEY] : null;
+            resolve(cache);
+        });
+    });
+}
+
+function savePopupCache() {
+    const cache = {
+        hasActiveSubscription: !!hasActiveSubscription,
+        subscriptionPlans: Array.isArray(subscriptionPlans) ? subscriptionPlans : [],
+        userPlan: userPlan || null,
+        isAdmin: !!isAdmin,
+        currentStats: currentStats || null
+    };
+    chrome.storage.local.set({ [POPUP_CACHE_KEY]: cache });
+}
+
+function applyPopupCache(cache) {
+    if (!cache || typeof cache !== 'object') return;
+    if (typeof cache.hasActiveSubscription === 'boolean') {
+        hasActiveSubscription = cache.hasActiveSubscription;
+    }
+    if (Array.isArray(cache.subscriptionPlans)) {
+        subscriptionPlans = cache.subscriptionPlans;
+    }
+    if (cache.userPlan && typeof cache.userPlan === 'object') {
+        userPlan = cache.userPlan;
+    }
+    if (typeof cache.isAdmin === 'boolean') {
+        isAdmin = cache.isAdmin;
+    }
+    if (cache.currentStats && typeof cache.currentStats === 'object') {
+        currentStats = cache.currentStats;
+    }
+}
 
 async function fetchIsAdmin() {
     if (!currentUser || !authToken) return false;
@@ -780,6 +852,7 @@ async function refreshSubscriptionAndUI() {
     await fetchUserPlan();
     await fetchSubscriptionPlans();
     await fetchIsAdmin();
+    savePopupCache();
     updateAuthUI();
     updateStripeTestSection();
 }
@@ -816,25 +889,38 @@ function updateStripeTestSection() {
 
 // Attach event listeners to buttons
 document.addEventListener('DOMContentLoaded', async function() {
+    setAuthDetectionLoading(true);
     await ensureMonitoringInjectedIntoActiveTab();
 
+    const cache = await loadPopupCache();
+    applyPopupCache(cache);
     await loadAuthState();
-    hasActiveSubscription = await getSubscriptionStatus();
-    persistSubscriptionToStorage(hasActiveSubscription);
-    await fetchSubscriptionPlans();
-    await fetchUserPlan();
-    await fetchIsAdmin();
+    setAuthDetectionLoading(false);
+    updateDisplay();
     updateAuthUI();
     updateStripeTestSection();
+    savePopupCache();
 
     if (!currentUser || !authToken) {
         await ensureVisitorId();
     }
     requestStats();
-    await fetchUserStats();
+    fetchUserStats().then(savePopupCache);
     fetchToxicMessagesByGame();
+    (async function backgroundRefresh() {
+        if (currentUser && authToken) {
+            hasActiveSubscription = await getSubscriptionStatus();
+            persistSubscriptionToStorage(hasActiveSubscription);
+            await fetchSubscriptionPlans();
+            await fetchUserPlan();
+            await fetchIsAdmin();
+            updateAuthUI();
+            updateStripeTestSection();
+            savePopupCache();
+        }
+    })();
     setInterval(function() {
-        fetchUserStats();
+        fetchUserStats().then(savePopupCache);
         fetchToxicMessagesByGame();
     }, 5000);
     window.addEventListener('focus', function() {
