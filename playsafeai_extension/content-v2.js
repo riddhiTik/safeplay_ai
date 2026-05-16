@@ -17,7 +17,20 @@
   }
   window.__safeplayaiMonitorLoaded = true;
 
+  /** Verbose toxicity logs: default ON. Set window.__SAFEPLAY_TOX_LOG = false to silence, or SafePlayAI.setToxicityLogVerbose(false). */
+  function toxLog(channel, event, data) {
+    const on = typeof window.__SAFEPLAY_TOX_LOG === "undefined" ? true : !!window.__SAFEPLAY_TOX_LOG;
+    if (!on) return;
+    if (data !== undefined) console.log("[SafePlayAI|" + channel + "] " + event, data);
+    else console.log("[SafePlayAI|" + channel + "] " + event);
+  }
+
   console.log("[SafePlayAI] 🎮 Starting Chat Toxicity Monitor v6...");
+  toxLog("BOOT", "content_script_init", {
+    href: typeof location !== "undefined" ? location.href : "",
+    hasChromeRuntime: !!(typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage),
+    hint: "If you never see [SafePlayAI|BOOT] logs, open the extension popup on this tab so scripts inject."
+  });
 
   function isPaymentOrCheckoutPage() {
     try {
@@ -46,6 +59,8 @@
     return;
   }
 
+  toxLog("BOOT", "monitoring_active", { host: typeof location !== "undefined" ? location.hostname : "" });
+
   // visitor_id is set by fingerprint-init.js (manifest-injected at document_start). No fetch/eval here.
 
   // ============================================================================
@@ -67,6 +82,61 @@
   let lastAiRateLimitUntil = 0;  // Skip AI until this time (ms) after 429
   let urlCheckInterval = null;
   let periodicScanInterval = null;
+  /** Toxicity detection: "v1" = original hybrid (local + AI), "v2" = semantic precision-first (admin-controlled). Default v2 when unset. */
+  let toxicityAlgorithmVersion = 'v2';
+  let domMutationObserver = null;
+  let mutationScanTimer = null;
+
+  function readToxicityAlgorithmVersionFromStorage(value) {
+    const v = (value !== undefined && value !== null) ? String(value).trim().toLowerCase() : '';
+    if (v === 'v1' || v === '1' || v === 'hybrid' || v === 'original') return 'v1';
+    if (v === 'v2' || v === '2' || v === 'semantic-v2') return 'v2';
+    return 'v2';
+  }
+
+  function applyToxicityAlgorithmVersion(value) {
+    const next = readToxicityAlgorithmVersionFromStorage(value);
+    if (next !== toxicityAlgorithmVersion) {
+      toxicityAlgorithmVersion = next;
+      console.log('[SafePlayAI] Toxicity algorithm:', toxicityAlgorithmVersion);
+      toxLog('CONFIG', 'toxicity_algorithm_changed', { version: toxicityAlgorithmVersion });
+    }
+    if (toxicityAlgorithmVersion === 'v1') {
+      if (domMutationObserver) {
+        try { domMutationObserver.disconnect(); } catch (_) {}
+        domMutationObserver = null;
+      }
+    } else if (toxicityAlgorithmVersion === 'v2') {
+      ensureDomMutationObserver();
+    }
+  }
+
+  function ensureDomMutationObserver() {
+    if (domMutationObserver || typeof MutationObserver === 'undefined') return;
+    try {
+      domMutationObserver = new MutationObserver(function () {
+        if (toxicityAlgorithmVersion !== 'v2') return;
+        if (mutationScanTimer) clearTimeout(mutationScanTimer);
+        mutationScanTimer = setTimeout(function () {
+          mutationScanTimer = null;
+          if (!document.body || isScanning) return;
+          toxLog("SCAN", "mutationObserver_debounced_mainScan", { isScanning });
+          mainScan();
+        }, 2200);
+      });
+      domMutationObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+      console.log('[SafePlayAI] DOM MutationObserver active (v2 debounced scans)');
+    } catch (e) {
+      console.warn('[SafePlayAI] MutationObserver not installed:', e);
+    }
+  }
+
+  try {
+    chrome.storage.onChanged.addListener(function (changes, area) {
+      if (area !== 'local' || !changes.safeplayai_toxicity_algorithm_version) return;
+      applyToxicityAlgorithmVersion(changes.safeplayai_toxicity_algorithm_version.newValue);
+    });
+  } catch (_) {}
 
   function stopMonitoring(reason) {
     if (urlCheckInterval) {
@@ -80,19 +150,42 @@
     if (currentScanAbortController) {
       try { currentScanAbortController.abort(); } catch (_) {}
     }
+    if (domMutationObserver) {
+      try { domMutationObserver.disconnect(); } catch (_) {}
+      domMutationObserver = null;
+    }
+    if (mutationScanTimer) {
+      clearTimeout(mutationScanTimer);
+      mutationScanTimer = null;
+    }
     isScanning = false;
     console.warn("[SafePlayAI] Monitoring stopped:", reason || "unknown");
+    toxLog("BOOT", "monitoring_stopped", { reason: reason || "unknown" });
   }
 
   // ============================================================================
   // AI API
   // ============================================================================
 
+  /** Parse Groq 429 body for "try again in X.XXs" so we respect TPM windows instead of a flat 60s. */
+  function parseGroqRateLimitBackoffMs(errorText) {
+    const s = String(errorText || "");
+    const m = s.match(/try again in\s*([0-9.]+)\s*s/i);
+    if (m) {
+      const sec = parseFloat(m[1], 10);
+      if (!Number.isFinite(sec) || sec < 0) return 4000;
+      return Math.min(120000, Math.max(2500, Math.ceil(sec * 1000) + 800));
+    }
+    return 12000;
+  }
+
   async function askAI(prompt, maxTokens = 50) {
+    toxLog("AI", "groq_sendMessage", { maxTokens, promptChars: (prompt && prompt.length) || 0, promptHead: (prompt && prompt.substring(0, 200)) || "" });
     return new Promise((resolve) => {
       try {
         if (!chrome?.runtime?.sendMessage) {
           console.error("[SafePlayAI] ❌ Chrome runtime not available");
+          toxLog("AI", "groq_blocked", { reason: "no_chrome_runtime_sendMessage" });
           resolve(null);
           return;
         }
@@ -114,23 +207,33 @@
               } else {
                 console.error("[SafePlayAI] ❌ Runtime error:", errMsg);
               }
+              toxLog("AI", "groq_runtime_error", { errMsg });
               resolve(null);
               return;
             }
             
             if (response?.success && response?.result) {
               console.log("[SafePlayAI] ✅ AI Response:", response.result.substring(0, 80));
+              toxLog("AI", "groq_ok", { resultChars: response.result.length, resultHead: response.result.substring(0, 400) });
               resolve(response.result);
             } else {
               const reason = response?.message || response?.errorText || (response?.error ? 'API error' : 'No response');
               console.warn("[SafePlayAI] ⚠️ AI failed:", reason, response?.status ? "(status " + response.status + ")" : "");
-              if (response?.status === 429) resolve({ _rateLimit: true });
+              toxLog("AI", "groq_fail", { reason, status: response && response.status, keys: response ? Object.keys(response) : [] });
+              if (response?.status === 429) {
+                const rlReason = response?.message || response?.errorText || reason || "";
+                const backoffMs = parseGroqRateLimitBackoffMs(rlReason);
+                lastAiRateLimitUntil = Date.now() + backoffMs;
+                toxLog("AI", "groq_rate_limit", { status: 429, backoffMs, until: lastAiRateLimitUntil });
+                resolve({ _rateLimit: true });
+              }
               else resolve(null);
             }
           }
         );
       } catch (e) {
         console.error("[SafePlayAI] ❌ Exception:", e);
+        toxLog("AI", "groq_exception", { message: e && e.message });
         resolve(null);
       }
     });
@@ -651,6 +754,10 @@ Answer with numbers only, no explanation.`;
   // Canonical key for a toxic message so we only badge once per phrase across all scans (avoids "kill yourself" + "Rohit: kill yourself" = 2 badges).
   function getCanonicalToxicKey(text) {
     if (!text || typeof text !== 'string') return null;
+    if (toxicityAlgorithmVersion === 'v2') {
+      const t = text.toLowerCase().replace(/\s+/g, ' ').trim();
+      return t ? t.slice(0, 120) : null;
+    }
     const checkText = normalizeText(text).toLowerCase();
     const phrases = [
       'kill yourself', 'kill urself', 'kys', 'go die', 'go kill yourself',
@@ -742,7 +849,8 @@ Answer with numbers only, no explanation.`;
     const highConfidenceFuzzy = [
       /k+i+l+l+\s+(y+o+u+r+s+e+l+f|u+r+s+e+l+f)/i,
       /n+i+g+(e|a)+r+/i,
-      /f+a+g+g+o+t+/i
+      /f+a+g+g+o+t+/i,
+      /f+u+x+k+/i
     ];
     for (const pattern of highConfidenceFuzzy) {
       if (pattern.test(text) || pattern.test(checkText)) return true;
@@ -764,6 +872,23 @@ Answer with numbers only, no explanation.`;
     return false;
   }
 
+  function toxicityBadgeAllowedForLength(result, toCheck) {
+    if (!toCheck || toCheck.length <= 50) return true;
+    if (getMatchedToxicPhraseOnly(toCheck)) return true;
+    if (result.toxicityMeta && result.toxicityMeta.snippet) return true;
+    return false;
+  }
+
+  function logBadgePipeline(context, result, stage, detail) {
+    const preview = result ? String(result.textForToxicity || result.text || "").substring(0, 160) : "";
+    toxLog("BADGE", context + ":" + stage, Object.assign({
+      textKey: result && result.textKey,
+      preview,
+      isToxic: !!(result && result.isToxic),
+      method: result && result.method
+    }, detail || {}));
+  }
+
   // ============================================================================
   // CHECK TOXICITY - BATCH MODE (send multiple messages in one AI call)
   // ============================================================================
@@ -771,7 +896,48 @@ Answer with numbers only, no explanation.`;
   // Check multiple messages at once - returns array of {text, isToxic}
   // OPTIMIZED: Fast local check first, then AI for edge cases
   async function checkToxicityBatch(messages, abortSignal = null) {
-    if (!messages || messages.length === 0) return [];
+    if (!messages || messages.length === 0) {
+      toxLog("BATCH", "checkToxicityBatch_empty", {});
+      return [];
+    }
+    const v2Present = typeof window.__SafePlayAI_ToxicityV2 === "object" &&
+      typeof window.__SafePlayAI_ToxicityV2.checkToxicityBatchV2 === "function";
+    toxLog("BATCH", "checkToxicityBatch_enter", {
+      messageCount: messages && messages.length,
+      algo: toxicityAlgorithmVersion,
+      aborted: !!(abortSignal && abortSignal.aborted),
+      v2ModulePresent: v2Present,
+      rateLimitUntil: lastAiRateLimitUntil,
+      nowBehindRateLimit: Date.now() < lastAiRateLimitUntil
+    });
+
+    if (toxicityAlgorithmVersion === 'v2' && v2Present) {
+      try {
+        const out = await window.__SafePlayAI_ToxicityV2.checkToxicityBatchV2(messages, {
+          askAI,
+          abortSignal,
+          hostname: (typeof location !== 'undefined' && location.hostname) ? location.hostname : '',
+          lastAiRateLimitUntilMs: function () { return lastAiRateLimitUntil; },
+          localToxicCheck: function (text) {
+            const t = (text && String(text)) || "";
+            const normalized = normalizeText(t);
+            if (containsToxicWords(t, normalized)) return true;
+            return false;
+          }
+        });
+        const toxicN = out.filter(function (r) { return r.isToxic; }).length;
+        toxLog("BATCH", "checkToxicityBatch_v2_done", { outLen: out.length, toxicCount: toxicN, sample: out.filter(function (r) { return r.isToxic; }).slice(0, 5).map(function (r) { return { key: r.textKey, method: r.method, meta: r.toxicityMeta }; }) });
+        return out;
+      } catch (err) {
+        console.error('[SafePlayAI] v2 toxicity batch failed:', err);
+        toxLog("BATCH", "checkToxicityBatch_v2_error", { message: String(err && err.message || err) });
+        return messages.map((msg, i) => ({ ...msg, isToxic: false, originalIndex: i, method: 'semantic-v2-error', toxicityClassified: false }));
+      }
+    }
+
+    if (toxicityAlgorithmVersion === 'v2' && !v2Present) {
+      toxLog("BATCH", "v2_selected_but_module_missing", { hint: "Ensure toxicity-algo-v2.js is injected before content-v2.js (popup inject list)." });
+    }
     
     // Check if cancelled
     if (abortSignal?.aborted) {
@@ -800,6 +966,14 @@ Answer with numbers only, no explanation.`;
     if (localToxicCount > 0) {
       console.log(`[SafePlayAI] ⚡ FAST DETECTION: Found ${localToxicCount} toxic items locally (skipping AI for these)`);
     }
+    toxLog("BATCH", "v1_local_pass", {
+      total: messages.length,
+      localToxic: localToxicCount,
+      localToxicSamples: results.filter(r => r.isToxic).slice(0, 15).map(r => ({
+        idx: r.originalIndex,
+        preview: (r.textForToxicity || r.text || '').substring(0, 120)
+      }))
+    });
     
     // Only use AI for messages that passed local check; skip word hints, always-safe, code/ads, harmless words
     const needsAICheck = results.filter(r => {
@@ -808,13 +982,14 @@ Answer with numbers only, no explanation.`;
     });
     
     if (needsAICheck.length === 0) {
-      // All detected locally - return immediately (FAST PATH)
+      toxLog("BATCH", "v1_skip_ai_all_local_or_filtered", { total: messages.length });
       return results;
     }
     
     // Skip AI if we're in rate-limit backoff (429)
     if (Date.now() < lastAiRateLimitUntil) {
       console.log("[SafePlayAI] ⏳ AI skipped (rate limit backoff)");
+      toxLog("BATCH", "v1_ai_skipped_rate_limit", { until: lastAiRateLimitUntil, needsAI: needsAICheck.length });
       return results;
     }
     
@@ -822,6 +997,13 @@ Answer with numbers only, no explanation.`;
     const MAX_AI_BATCH = 8;
     const toSend = needsAICheck.slice(0, MAX_AI_BATCH);
     console.log(`[SafePlayAI] 🧪 AI checking ${toSend.length} messages (max ${MAX_AI_BATCH}, ${messages.length - needsAICheck.length} already detected locally)...`);
+    toxLog("BATCH", "v1_needs_ai_summary", {
+      needsAICheck: needsAICheck.length,
+      sendingToGroq: toSend.length,
+      firstQueued: needsAICheck.slice(0, 20).map(msg => ({
+        preview: ((msg.textForToxicity !== undefined && msg.textForToxicity !== '') ? msg.textForToxicity : msg.text || '').substring(0, 120)
+      }))
+    });
     
     // Create numbered list of messages for AI (only the capped batch) – use message part only when parsed
     const messageList = toSend.map((msg, i) => `${i + 1}. "${(getTextToCheck(msg)).substring(0, 150)}"`).join('\n');
@@ -856,14 +1038,16 @@ ${exampleLines}`;
 
     const aiResponse = await askAI(prompt, Math.min(140, Math.max(80, toSend.length * 12)));
     
-    // 429 rate limit: back off for 60s
     if (aiResponse && aiResponse._rateLimit) {
-      lastAiRateLimitUntil = Date.now() + 60000;
-      console.log("[SafePlayAI] ⏳ Rate limit hit; skipping AI for 60s");
+      console.log("[SafePlayAI] ⏳ Rate limit hit; backoff set from API message");
+      toxLog("BATCH", "v1_ai_rate_limit_batch_abort", { toSendWas: toSend.length, until: lastAiRateLimitUntil });
       return results;
     }
     
     const response = (typeof aiResponse === 'string') ? aiResponse : null;
+    if (!response) {
+      toxLog("BATCH", "v1_ai_no_parseable_response", { aiResponseType: typeof aiResponse, aiResponseKeys: aiResponse && typeof aiResponse === 'object' ? Object.keys(aiResponse) : null });
+    }
     
     // Check if cancelled after AI call
     if (abortSignal?.aborted) {
@@ -909,32 +1093,48 @@ ${exampleLines}`;
       if (outOfRangeYesLine !== null) {
         const lastOriginalIndex = toSend[toSend.length - 1].originalIndex;
         applyToxic(lastOriginalIndex, true);
+        toxLog("BATCH", "v1_ai_off_by_one_yes_applied_last", { lastOriginalIndex });
       }
+      toxLog("BATCH", "v1_ai_parsed", {
+        responseLines: lines.length,
+        matchedYesNoLines: lines.filter(l => /\d+\s*[:\-.]\s*(YES|NO)/i.test(l)).length,
+        responseHead: response.substring(0, 500)
+      });
     }
     // If AI fails, we already have local results, so no fallback needed
     
     const toxicCount = results.filter(r => r.isToxic).length;
     console.log("[SafePlayAI] 🧪 Batch result:", toxicCount, "toxic out of", messages.length);
-    
+    toxLog("BATCH", "v1_batch_final", { toxicCount, total: messages.length, hadAiResponse: !!response });
+
     return results;
   }
 
   // Single message check (fallback)
   async function checkToxicity(text) {
-    if (!text || text.length < 2 || text.length > 500) return false;
-    
-    const skipWords = ['send', 'type', 'enter', 'click', 'button', 'submit'];
-    if (skipWords.includes(text.toLowerCase().trim())) return false;
-    
-    // Quick local check first (with typo tolerance)
-    const normalized = normalizeText(text);
-    if (containsToxicWords(text, normalized)) {
-      return true; // Fast path - detected locally
+    if (!text || text.length < 2 || text.length > 500) {
+      toxLog("TEST", "checkToxicity_skip_length", { len: text ? text.length : 0 });
+      return false;
     }
     
-    // If local check passes, use AI for edge cases
+    const skipWords = ['send', 'type', 'enter', 'click', 'button', 'submit'];
+    if (skipWords.includes(text.toLowerCase().trim())) {
+      toxLog("TEST", "checkToxicity_skip_word", { text: text.substring(0, 80) });
+      return false;
+    }
+
+    if (toxicityAlgorithmVersion !== 'v2') {
+      const normalized = normalizeText(text);
+      if (containsToxicWords(text, normalized)) {
+        toxLog("TEST", "checkToxicity_v1_local_hit", { preview: text.substring(0, 120) });
+        return true;
+      }
+    }
+    
     const results = await checkToxicityBatch([{ text, element: null }]);
-    return results[0]?.isToxic || false;
+    const t = !!(results[0] && results[0].isToxic);
+    toxLog("TEST", "checkToxicity_batch_result", { toxic: t, algo: toxicityAlgorithmVersion, meta: results[0] && results[0].toxicityMeta });
+    return t;
   }
 
   // ============================================================================
@@ -943,6 +1143,11 @@ ${exampleLines}`;
 
   function reportToxicMessage(result) {
     try {
+      toxLog("REPORT", "reportToxicMessage_begin", {
+        textKey: result && result.textKey,
+        preview: result ? (result.textForToxicity || result.text || "").substring(0, 160) : "",
+        meta: result && result.toxicityMeta
+      });
       // Increment incidents counter
       incidentsToday++;
       updateStats();
@@ -980,19 +1185,26 @@ ${exampleLines}`;
       // Detected word: only the actual toxic phrase from our list, or short snippet – never the entire long message
       const messagePart = (result.textForToxicity !== undefined && result.textForToxicity !== '') ? result.textForToxicity : result.text;
       const rawPart = (messagePart || result.word || '').trim();
+      const meta = result.toxicityMeta || null;
       const matchedPhrase = getMatchedToxicPhraseOnly(rawPart);
-      const detectedWord = matchedPhrase || (rawPart.length <= 60 ? rawPart : rawPart.substring(0, 60) + '...');
-      
+      const detectedWord = (meta && meta.snippet) ? meta.snippet.substring(0, 200)
+        : (matchedPhrase || (rawPart.length <= 60 ? rawPart : rawPart.substring(0, 60) + '...'));
+      const confidenceVal = (meta && typeof meta.confidence === 'number') ? meta.confidence : 0.85;
+      const detectionMethod = (meta && meta.rationale)
+        ? ((result.method || 'semantic-v2') + ': ' + meta.rationale.substring(0, 220))
+        : (result.method || 'ai-powered');
+
       const toxicMessageData = {
         message_content: result.text || '',
         detected_word: detectedWord,
-        confidence: 0.85,
-        detection_method: result.method || 'ai-powered',
+        confidence: confidenceVal,
+        detection_method: detectionMethod,
         game: gameName,
         source_url: window.location.href,
         username: username,
         created_at: new Date().toISOString()
       };
+      if (meta && meta.edgeCategory) toxicMessageData.detected_category = meta.edgeCategory;
       
       console.log('[SafePlayAI] Sending toxic message to background (save + alert):', (result.text || '').substring(0, 50));
       if (chrome?.runtime?.sendMessage) {
@@ -1058,7 +1270,7 @@ ${exampleLines}`;
     } catch (_) { return false; }
   }
 
-  function addToxicBadge(element) {
+  function addToxicBadge(element, hoverTitle) {
     if (!element) return;
     if (!document.body.contains(element)) return;
     if (element.querySelector('.safeplay-toxic')) return;
@@ -1071,6 +1283,10 @@ ${exampleLines}`;
     const badge = document.createElement('span');
     badge.className = 'safeplay-toxic';
     badge.setAttribute('data-safeplay-badge', '1');
+    if (hoverTitle && String(hoverTitle).trim()) {
+      badge.setAttribute('title', String(hoverTitle).trim());
+      badge.setAttribute('aria-label', String(hoverTitle).trim());
+    }
     badge.textContent = ' \u26A0\uFE0F TOXIC';
     badge.style.cssText = `
       color: #ff0000 !important;
@@ -1088,16 +1304,47 @@ ${exampleLines}`;
     try {
       target.appendChild(badge);
       console.log("[SafePlayAI] \uD83C\uDFF7\uFE0F Added TOXIC badge");
+      toxLog("BADGE", "badge_appended", { title: hoverTitle || null, targetTag: target.tagName });
     } catch (e) {
       try {
         if (target.parentNode) {
           target.parentNode.insertBefore(badge, target.nextSibling);
           console.log("[SafePlayAI] \uD83C\uDFF7\uFE0F Added TOXIC badge (sibling)");
+          toxLog("BADGE", "badge_appended_sibling", { title: hoverTitle || null });
         }
       } catch (e2) {
         console.warn("[SafePlayAI] Could not add badge:", e2);
       }
     }
+
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'safeplay-toxic-dismiss';
+    dismiss.setAttribute('data-safeplay-badge-dismiss', '1');
+    dismiss.textContent = '\u00D7';
+    dismiss.setAttribute('aria-label', 'Dismiss toxicity marker');
+    dismiss.style.cssText = `
+      margin-left: 4px !important;
+      padding: 0 4px !important;
+      font-size: 11px !important;
+      line-height: 1 !important;
+      border: none !important;
+      background: transparent !important;
+      color: #900 !important;
+      cursor: pointer !important;
+      vertical-align: middle !important;
+    `;
+    dismiss.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      try {
+        badge.remove();
+        dismiss.remove();
+      } catch (_) {}
+    });
+    try {
+      if (badge.parentNode) badge.parentNode.insertBefore(dismiss, badge.nextSibling);
+    } catch (_) {}
   }
 
   // ============================================================================
@@ -1163,6 +1410,7 @@ ${exampleLines}`;
     if (reapplied > 0) {
       console.log("[SafePlayAI]   ↳ Reapplied", reapplied, "badges");
     }
+    toxLog("DOM", "collectMessagesFromContainer", { newMessages: newMessages.length, reapplied, containerTag: container && container.tagName });
     
     return newMessages;
   }
@@ -1198,6 +1446,7 @@ ${exampleLines}`;
       }
       
       console.log("[SafePlayAI] 🔍 Scanning entire page for toxic content...");
+      toxLog("SCAN", "scanPageText_start", { href: location.href, algo: toxicityAlgorithmVersion });
       
       // Increment pages scanned
       pagesScanned++;
@@ -1285,6 +1534,18 @@ ${exampleLines}`;
       }
       
       console.log(`[SafePlayAI] 📊 Found ${textElements.length} text elements to check`);
+      const colonLike = textElements.filter(function (te) {
+        var s = te.textForToxicity || te.text || "";
+        return s.indexOf(":") !== -1;
+      });
+      toxLog("DOM", "scanPageText_queue", {
+        totalCandidates: allElements.length,
+        queued: textElements.length,
+        colonChatLikeCount: colonLike.length,
+        colonChatLikeSample: colonLike.slice(0, 25).map(function (te) {
+          return { preview: (te.textForToxicity || te.text || "").substring(0, 140), tag: te.element && te.element.tagName };
+        })
+      });
       
       // Check for toxic content in batches with PARALLELISM - OPTIMIZED FOR SPEED
       if (textElements.length > 0) {
@@ -1364,6 +1625,12 @@ ${exampleLines}`;
           }
           // Keep only innermost elements (no other toxic result's element is inside this one)
           const innermost = allToxic.filter(r => !allToxic.some(r2 => r2 !== r && r.element.contains(r2.element)));
+          toxLog("DOM", "page_batch_toxic_candidates", {
+            batchNums: batchResults.map(br => br.batchNum),
+            rawToxicFromModel: allToxic.length,
+            innermostAfterDedupe: innermost.length,
+            samples: innermost.slice(0, 15).map(r => ({ key: r.textKey, method: r.method, isToxic: r.isToxic }))
+          });
           // One badge/report per logical message: prefer shortest text that isn't a substring of a longer one
           const sorted = innermost.slice().sort((a, b) => a.text.length - b.text.length);
           const addedKeys = new Set();
@@ -1378,24 +1645,45 @@ ${exampleLines}`;
           for (const result of toBadge) {
             if (abortSignal?.aborted) break;
             const toCheck = (result.textForToxicity !== undefined && result.textForToxicity !== '') ? result.textForToxicity : result.text;
-            if (isLikelyCodeOrAd(toCheck) || isClearlyHarmlessWord(toCheck)) continue;
-            if (toCheck.length > 50 && !getMatchedToxicPhraseOnly(toCheck)) continue;
+            if (isLikelyCodeOrAd(toCheck) || isClearlyHarmlessWord(toCheck)) {
+              logBadgePipeline("PAGE", result, "skip", { reason: "codeOrAd_or_harmless", toCheckLen: toCheck.length });
+              continue;
+            }
+            if (!toxicityBadgeAllowedForLength(result, toCheck)) {
+              logBadgePipeline("PAGE", result, "skip", { reason: "length_gt_50_no_match_snippet", toCheckLen: toCheck.length });
+              continue;
+            }
             const badgeEl = getMessagePartElement(result.element, result.text);
-            if (!shouldBadgeElement(badgeEl, result.text)) continue;
+            if (!shouldBadgeElement(badgeEl, result.text)) {
+              logBadgePipeline("PAGE", result, "skip", { reason: "shouldBadgeElement_false", childCount: badgeEl && badgeEl.children && badgeEl.children.length });
+              continue;
+            }
             const canonicalKey = getCanonicalToxicKey(toCheck);
-            if (canonicalKey && toxicCanonicalKeys.has(canonicalKey) && !checkedTexts.has(result.textKey)) continue;
-            if (canonicalKey && badgedCanonicalKeys.has(canonicalKey)) continue;
+            if (canonicalKey && toxicCanonicalKeys.has(canonicalKey) && !checkedTexts.has(result.textKey)) {
+              logBadgePipeline("PAGE", result, "skip", { reason: "canonical_in_toxicKeys_not_checked", canonicalKey });
+              continue;
+            }
+            if (canonicalKey && badgedCanonicalKeys.has(canonicalKey)) {
+              logBadgePipeline("PAGE", result, "skip", { reason: "already_badged_canonical", canonicalKey });
+              continue;
+            }
             if (!checkedTexts.has(result.textKey)) {
               checkedTexts.add(result.textKey);
               toxicTexts.add(result.textKey);
               if (canonicalKey) toxicCanonicalKeys.add(canonicalKey);
               if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
-              addToxicBadge(badgeEl);
+              const tip = (result.toxicityMeta && result.toxicityMeta.rationale) ? result.toxicityMeta.rationale : '';
+              logBadgePipeline("PAGE", result, "apply_new", { canonicalKey });
+              addToxicBadge(badgeEl, tip);
               reportToxicMessage(result);
               toxicCount++;
             } else if (!badgeEl.querySelector('.safeplay-toxic')) {
               if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
-              addToxicBadge(badgeEl);
+              const tip2 = (result.toxicityMeta && result.toxicityMeta.rationale) ? result.toxicityMeta.rationale : '';
+              logBadgePipeline("PAGE", result, "apply_rebadge", { canonicalKey });
+              addToxicBadge(badgeEl, tip2);
+            } else {
+              logBadgePipeline("PAGE", result, "skip", { reason: "already_checked_and_badge_present" });
             }
           }
         }
@@ -1425,6 +1713,7 @@ ${exampleLines}`;
       console.log("[SafePlayAI] ⏹️ Scan cancelled before starting");
       return;
     }
+    toxLog("SCAN", "scanAllContainers_begin", { url: typeof location !== "undefined" ? location.href : "" });
     
     // ALWAYS scan entire page for toxic content (primary method)
     // This works on ANY page, not just pages with chat containers
@@ -1521,10 +1810,13 @@ ${exampleLines}`;
           return;
         }
         
-        // Mark all as checked (so we don't re-send to AI)
+        // Only mark as checked when v2 actually classified the row (LLM or local fallback).
+        // Rows left unclassified after rate limits must stay eligible for the next scan.
         for (const batchResult of batchResultsArray) {
           const results = batchResult.results || [];
-          for (const result of results) checkedTexts.add(result.textKey);
+          for (const result of results) {
+            if (result.toxicityClassified !== false) checkedTexts.add(result.textKey);
+          }
         }
         // Dedupe: one badge/report per logical message (same as page scan)
         const allToxic = [];
@@ -1534,6 +1826,11 @@ ${exampleLines}`;
           }
         }
         const innermost = allToxic.filter(r => !allToxic.some(r2 => r2 !== r && r.element.contains(r2.element)));
+        toxLog("DOM", "chat_batch_toxic_candidates", {
+          rawToxicFromModel: allToxic.length,
+          innermostAfterDedupe: innermost.length,
+          samples: innermost.slice(0, 15).map(r => ({ key: r.textKey, method: r.method }))
+        });
         const sorted = innermost.slice().sort((a, b) => a.text.length - b.text.length);
         const addedKeys = new Set();
         const toBadge = [];
@@ -1547,22 +1844,43 @@ ${exampleLines}`;
         for (const result of toBadge) {
           if (abortSignal?.aborted) break;
           const toCheck = (result.textForToxicity !== undefined && result.textForToxicity !== '') ? result.textForToxicity : result.text;
-          if (isLikelyCodeOrAd(toCheck) || isClearlyHarmlessWord(toCheck)) continue;
-          if (toCheck.length > 50 && !getMatchedToxicPhraseOnly(toCheck)) continue;
+          if (isLikelyCodeOrAd(toCheck) || isClearlyHarmlessWord(toCheck)) {
+            logBadgePipeline("CHAT", result, "skip", { reason: "codeOrAd_or_harmless" });
+            continue;
+          }
+          if (!toxicityBadgeAllowedForLength(result, toCheck)) {
+            logBadgePipeline("CHAT", result, "skip", { reason: "length_gt_50_no_match_snippet", toCheckLen: toCheck.length });
+            continue;
+          }
           const badgeEl = getMessagePartElement(result.element, result.text);
-          if (!shouldBadgeElement(badgeEl, result.text)) continue;
+          if (!shouldBadgeElement(badgeEl, result.text)) {
+            logBadgePipeline("CHAT", result, "skip", { reason: "shouldBadgeElement_false" });
+            continue;
+          }
           const canonicalKey = getCanonicalToxicKey(toCheck);
-          if (canonicalKey && toxicCanonicalKeys.has(canonicalKey) && !toxicTexts.has(result.textKey)) continue;
-          if (canonicalKey && badgedCanonicalKeys.has(canonicalKey)) continue;
+          if (canonicalKey && toxicCanonicalKeys.has(canonicalKey) && !toxicTexts.has(result.textKey)) {
+            logBadgePipeline("CHAT", result, "skip", { reason: "canonical_in_toxicKeys_not_in_toxicTexts", canonicalKey });
+            continue;
+          }
+          if (canonicalKey && badgedCanonicalKeys.has(canonicalKey)) {
+            logBadgePipeline("CHAT", result, "skip", { reason: "already_badged_canonical", canonicalKey });
+            continue;
+          }
           if (!toxicTexts.has(result.textKey)) {
             toxicTexts.add(result.textKey);
             if (canonicalKey) toxicCanonicalKeys.add(canonicalKey);
             if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
-            addToxicBadge(badgeEl);
+            const tip = (result.toxicityMeta && result.toxicityMeta.rationale) ? result.toxicityMeta.rationale : '';
+            logBadgePipeline("CHAT", result, "apply_new", { canonicalKey });
+            addToxicBadge(badgeEl, tip);
             reportToxicMessage(result);
           } else if (!badgeEl.querySelector('.safeplay-toxic')) {
             if (canonicalKey) badgedCanonicalKeys.add(canonicalKey);
-            addToxicBadge(badgeEl);
+            const tip2 = (result.toxicityMeta && result.toxicityMeta.rationale) ? result.toxicityMeta.rationale : '';
+            logBadgePipeline("CHAT", result, "apply_rebadge", { canonicalKey });
+            addToxicBadge(badgeEl, tip2);
+          } else {
+            logBadgePipeline("CHAT", result, "skip", { reason: "already_in_toxicTexts_and_badge_present" });
           }
         }
         for (const batchResult of batchResultsArray) {
@@ -1609,7 +1927,7 @@ ${exampleLines}`;
       isScanning = false; // Reset scanning flag
       
       // Remove all existing toxic badges from previous page
-      document.querySelectorAll('.safeplay-toxic').forEach(el => el.remove());
+      document.querySelectorAll('.safeplay-toxic-dismiss, .safeplay-toxic').forEach(el => el.remove());
       
       // Update stats after URL change
       updateStats();
@@ -1617,6 +1935,7 @@ ${exampleLines}`;
     
     if (isScanning) {
       console.log("[SafePlayAI] ⏳ Already scanning, skipping...");
+      toxLog("SCAN", "mainScan_skip_busy", { url: currentURL });
       return;
     }
     
@@ -1632,6 +1951,15 @@ ${exampleLines}`;
     console.log("[SafePlayAI] 🔄 PERIODIC SCAN");
     console.log("[SafePlayAI] URL:", currentURL);
     console.log("[SafePlayAI] Current containers:", chatContainers.length);
+    toxLog("SCAN", "mainScan_run", {
+      url: currentURL,
+      algo: toxicityAlgorithmVersion,
+      v2Loaded: !!(window.__SafePlayAI_ToxicityV2 && window.__SafePlayAI_ToxicityV2.checkToxicityBatchV2),
+      chatContainers: chatContainers.length,
+      checkedTextsSize: checkedTexts.size,
+      toxicTextsSize: toxicTexts.size,
+      rateLimitUntil: lastAiRateLimitUntil
+    });
     
     // Always scan the entire page (primary method)
     // Chat container detection is optional/auxiliary
@@ -1676,6 +2004,12 @@ ${exampleLines}`;
       console.log(`"${text}" → ${result ? '⚠️ TOXIC' : '✅ Safe'}`);
       return result;
     },
+    getToxicityAlgorithm: () => toxicityAlgorithmVersion,
+    /** Pass false to reduce [SafePlayAI|*] logs; true or omit for exhaustive logging. */
+    setToxicityLogVerbose: (on) => {
+      window.__SAFEPLAY_TOX_LOG = !!on;
+      console.log("[SafePlayAI] Verbose toxicity logs:", window.__SAFEPLAY_TOX_LOG ? "ON" : "OFF");
+    },
     
     scan: () => mainScan(),
     
@@ -1694,10 +2028,11 @@ ${exampleLines}`;
       chatContainers = [];
       toxicTexts = new Set();
       toxicCanonicalKeys = new Set();
+      badgedCanonicalKeys = new Set();
       checkedTexts = new Set();
       lastInputSignature = '';
       lastURL = '';
-      document.querySelectorAll('.safeplay-toxic').forEach(el => el.remove());
+      document.querySelectorAll('.safeplay-toxic-dismiss, .safeplay-toxic').forEach(el => el.remove());
       console.log("[SafePlayAI] 🔄 Reset complete");
       mainScan();
     },
@@ -1710,14 +2045,14 @@ ${exampleLines}`;
   // ============================================================================
 
   console.log("[SafePlayAI] 🚀 Starting immediately...");
-  console.log("[SafePlayAI] 💡 Commands: SafePlayAI.scan(), SafePlayAI.status(), SafePlayAI.reset(), SafePlayAI.test('text')");
+  console.log("[SafePlayAI] 💡 Commands: SafePlayAI.scan(), SafePlayAI.status(), SafePlayAI.reset(), SafePlayAI.test('text'), SafePlayAI.getToxicityAlgorithm(), SafePlayAI.setToxicityLogVerbose(false)");
   
   // Initialize immediately
   lastURL = window.location.href;
   currentScanAbortController = new AbortController();
   
-  // Load stats from storage
-  chrome.storage.local.get(['safeplayai_stats', 'safeplayai_last_date'], function(result) {
+  // Load stats + toxicity algorithm version, then start first scan
+  chrome.storage.local.get(['safeplayai_stats', 'safeplayai_last_date', 'safeplayai_toxicity_algorithm_version'], function(result) {
     if (result.safeplayai_stats) {
       pagesScanned = result.safeplayai_stats.pagesScanned || 0;
       incidentsToday = result.safeplayai_stats.incidentsToday || 0;
@@ -1734,11 +2069,15 @@ ${exampleLines}`;
       });
     }
     
+    applyToxicityAlgorithmVersion(result.safeplayai_toxicity_algorithm_version);
+    toxLog("CONFIG", "chrome_storage_loaded", {
+      rawAlgorithmKey: result.safeplayai_toxicity_algorithm_version,
+      resolved: toxicityAlgorithmVersion,
+      v2ModulePresent: !!(window.__SafePlayAI_ToxicityV2 && window.__SafePlayAI_ToxicityV2.checkToxicityBatchV2)
+    });
     updateStats();
+    mainScan();
   });
-  
-  // Start initial scan immediately
-  mainScan();
   
   // Monitor for URL changes (for SPA navigation) - FASTER CHECKING
   urlCheckInterval = setInterval(() => {

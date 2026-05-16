@@ -176,6 +176,22 @@
             </div>
 
             <div class="section">
+                <h2 class="section-title">Toxicity detection</h2>
+                <p style="font-size: 13px; color: #666; margin-bottom: 15px;">Select which detection engine runs in injected pages for this browser profile. Version 2 (semantic, precision-first) is the default when nothing is saved. Version 1 is the original hybrid (pattern fast-path + AI).</p>
+                <div class="admin-form">
+                    <div class="form-row">
+                        <label for="admin-toxicity-algo">Engine</label>
+                        <select id="admin-toxicity-algo" style="flex:1; min-width:220px; padding:8px 12px; border:1px solid #ddd; border-radius:6px;">
+                            <option value="v2">Version 2 — semantic (precision-first, default)</option>
+                            <option value="v1">Version 1 — hybrid (local + AI)</option>
+                        </select>
+                        <button type="button" class="btn btn-primary" id="admin-save-toxicity-algo">Save engine</button>
+                    </div>
+                </div>
+                <div id="admin-toxicity-msg" style="font-size: 12px; margin-top: 10px; min-height: 18px;"></div>
+            </div>
+
+            <div class="section">
                 <h2 class="section-title">Plan pricing</h2>
                 <p style="font-size: 13px; color: #666; margin-bottom: 15px;">Set display price (cents) and Stripe Price ID for Monthly and Yearly plans. These are used in the extension and at checkout.</p>
                 <div class="admin-form">

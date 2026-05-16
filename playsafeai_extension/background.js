@@ -257,6 +257,9 @@ async function saveToxicMessageViaEdge(data, options) {
     url: data.source_url || null,
     username: data.username || null
   };
+  if (data.detected_category && String(data.detected_category).trim()) {
+    body.detected_category = String(data.detected_category).trim();
+  }
   if (visitorId) body.visitor_id = visitorId;
   if (authToken) body.access_token = authToken;
   const level = typeof sensitivityLevel === 'number' && sensitivityLevel >= 1 && sensitivityLevel <= 5 ? sensitivityLevel : 5;

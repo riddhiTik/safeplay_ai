@@ -20,6 +20,7 @@ let hasActiveSubscription = false;
 const INJECT_SCRIPT_FILES = [
     'libs/fp.umd.min.js',
     'fingerprint-init.js',
+    'toxicity-algo-v2.js',
     'content-v2.js'
 ];
 

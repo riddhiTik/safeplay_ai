@@ -189,6 +189,20 @@ async function saveAdminPlan(planKey) {
     }
 }
 
+function readToxicityAlgoStorageValue(v) {
+    if (v === 'v1' || v === '1' || v === 'hybrid' || v === 'original') return 'v1';
+    if (v === 'v2' || v === '2' || v === 'semantic-v2') return 'v2';
+    return 'v2';
+}
+
+function loadAdminToxicityAlgoForm() {
+    var sel = document.getElementById('admin-toxicity-algo');
+    if (!sel || !chrome.storage || !chrome.storage.local) return;
+    chrome.storage.local.get(['safeplayai_toxicity_algorithm_version'], function (r) {
+        sel.value = readToxicityAlgoStorageValue(r.safeplayai_toxicity_algorithm_version);
+    });
+}
+
 function openParentDashboard() {
     chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
 }
@@ -216,6 +230,7 @@ function updateUI() {
             const emailEl = document.getElementById('admin-user-email');
             if (emailEl) emailEl.textContent = currentUser.email || 'User';
             fetchSubscriptionPlans().then(loadAdminPlansForm);
+            loadAdminToxicityAlgoForm();
         }
     });
 }
@@ -268,4 +283,18 @@ document.addEventListener('DOMContentLoaded', async function () {
     document.getElementById('admin-save-yearly').addEventListener('click', function () {
         saveAdminPlan('yearly');
     });
+
+    var saveToxBtn = document.getElementById('admin-save-toxicity-algo');
+    if (saveToxBtn) {
+        saveToxBtn.addEventListener('click', function () {
+            var sel = document.getElementById('admin-toxicity-algo');
+            var msg = document.getElementById('admin-toxicity-msg');
+            var val = (sel && sel.value === 'v2') ? 'v2' : 'v1';
+            chrome.storage.local.set({ safeplayai_toxicity_algorithm_version: val }, function () {
+                if (msg) {
+                    msg.textContent = 'Saved. Open or reload monitored tabs so the content script reloads with the new engine.';
+                }
+            });
+        });
+    }
 });
