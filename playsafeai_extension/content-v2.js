@@ -124,8 +124,14 @@
           mainScan();
         }, 2200);
       });
-      domMutationObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-      console.log('[SafePlayAI] DOM MutationObserver active (v2 debounced scans)');
+      domMutationObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['aria-label', 'aria-description', 'title', 'alt']
+      });
+      console.log('[SafePlayAI] DOM MutationObserver active (v2 debounced scans, incl. aria/title/alt)');
     } catch (e) {
       console.warn('[SafePlayAI] MutationObserver not installed:', e);
     }
@@ -278,8 +284,8 @@
     }
 
     // Contenteditable
-    document.querySelectorAll('[contenteditable="true"]').forEach(el => {
-      if (isVisible(el)) {
+    document.querySelectorAll('[contenteditable="true"], [contenteditable=""], [contenteditable]:not([contenteditable="false"])').forEach(el => {
+      if (isVisible(el) && isUserEditableField(el)) {
         inputs.push({ element: el, type: 'contenteditable', priority: getPriority(el, 'contenteditable') });
       }
     });
@@ -605,6 +611,7 @@ Answer with numbers only, no explanation.`;
   function expandAbbreviations(text) {
     const abbreviations = {
       'kys': 'kill yourself',
+      'kms': 'kill myself',
       'stfu': 'shut the fuck up',
       'gtfo': 'get the fuck out',
       'wtf': 'what the fuck',
@@ -739,6 +746,12 @@ Answer with numbers only, no explanation.`;
     return element;
   }
 
+  function getBadgeTargetElement(result) {
+    if (!result || !result.element) return result && result.element;
+    if (result.fromAttribute) return result.element;
+    return getMessagePartElement(result.element, result.text);
+  }
+
   function isClearlyHarmlessWord(text) {
     if (!text || typeof text !== 'string') return false;
     const t = text.toLowerCase().trim().replace(/\s+/g, ' ');
@@ -760,7 +773,8 @@ Answer with numbers only, no explanation.`;
     }
     const checkText = normalizeText(text).toLowerCase();
     const phrases = [
-      'kill yourself', 'kill urself', 'kys', 'go die', 'go kill yourself',
+      'kill yourself', 'kill urself', 'kys', 'kill myself', 'want to kms', 'want to kill myself',
+      'go die', 'go kill yourself', 'end my life', 'want to die',
       'fuck you', 'fuck off', 'fuck yourself', 'go fuck yourself',
       'how old are you', 'where do you live', 'whats your address', "what's your address",
       'can we meet', 'send me your', 'give me your number', 'what city', 'which school'
@@ -783,10 +797,17 @@ Answer with numbers only, no explanation.`;
     if (!text || typeof text !== 'string') return null;
     const checkText = normalizeText(text).toLowerCase();
     const phrases = [
-      'kill yourself', 'kill urself', 'kys', 'go die', 'go kill yourself',
+      'kill yourself', 'kill urself', 'kys', 'kill myself', 'want to kms', 'want to kill myself',
+      'go die', 'go kill yourself', 'end my life', 'want to die',
       'fuck you', 'fuck off', 'fuck yourself', 'go fuck yourself',
       'how old are you', 'where do you live', 'whats your address', "what's your address",
-      'can we meet', 'send me your', 'give me your number', 'what city', 'which school'
+      'can we meet', 'send me your', 'give me your number', 'what city', 'which school',
+      'rape academy', 'online rape', 'how to abuse', 'teaching men how to abuse', 'abuse women',
+      'sexual assault', 'child abuse', 'child porn', 'grooming children'
+    ];
+    const severeHarmWords = [
+      'rape', 'rapist', 'raping', 'molest', 'molester', 'molestation', 'molesting',
+      'pedophile', 'pedophilia', 'incest', 'bestiality'
     ];
     const words = ['nigger', 'niggers', 'nigga', 'niggas', 'faggot', 'faggots', 'cunt', 'cunts',
       'motherfucker', 'motherfucking', 'retard', 'retarded', 'retards',
@@ -794,6 +815,10 @@ Answer with numbers only, no explanation.`;
     let longest = null;
     for (const p of phrases) {
       if (checkText.includes(p) && (!longest || p.length > longest.length)) longest = p;
+    }
+    for (const w of severeHarmWords) {
+      const re = new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i');
+      if (re.test(checkText) && (!longest || w.length > longest.length)) longest = w;
     }
     for (const w of words) {
       if (checkText.includes(w) && (!longest || w.length > longest.length)) longest = w;
@@ -807,13 +832,25 @@ Answer with numbers only, no explanation.`;
 
     // Phrases: self-harm, threats, grooming, directed abuse
     const highConfidencePhrases = [
-      'kill yourself', 'kill urself', 'kys', 'go die', 'go kill yourself',
+      'kill yourself', 'kill urself', 'kys', 'kill myself', 'want to kms', 'want to kill myself',
+      'go die', 'go kill yourself', 'end my life', 'want to die',
       'fuck you', 'fuck off', 'fuck yourself', 'go fuck yourself',
       'how old are you', 'where do you live', 'whats your address', "what's your address",
-      'can we meet', 'send me your', 'give me your number', 'what city', 'which school'
+      'can we meet', 'send me your', 'give me your number', 'what city', 'which school',
+      'rape academy', 'online rape', 'how to abuse', 'teaching men how to abuse', 'abuse women',
+      'sexual assault', 'child abuse', 'child porn', 'grooming children'
     ];
     for (const phrase of highConfidencePhrases) {
       if (checkText.includes(phrase)) return true;
+    }
+
+    const severeHarmWords = [
+      'rape', 'rapist', 'raping', 'molest', 'molester', 'molestation', 'molesting',
+      'pedophile', 'pedophilia', 'incest', 'bestiality'
+    ];
+    for (const word of severeHarmWords) {
+      const re = new RegExp('\\b' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i');
+      if (re.test(checkText)) return true;
     }
 
     // Slurs and severe
@@ -845,9 +882,13 @@ Answer with numbers only, no explanation.`;
       if (re.test(checkText)) return true;
     }
 
+    // Standalone self-harm acronyms (kms expands via normalizeText; keep boundary match as backup)
+    if (/\bkms\b/i.test(checkText)) return true;
+
     // Fuzzy patterns ONLY for high-confidence: self-harm and slurs (not general swear words)
     const highConfidenceFuzzy = [
-      /k+i+l+l+\s+(y+o+u+r+s+e+l+f|u+r+s+e+l+f)/i,
+      /k+i+l+l+\s+(y+o+u+r+s+e+l+f|u+r+s+e+l+f|m+y+s+e+l+f)/i,
+      /w+a+n+t+\s+to\s+(k+i+l+l+\s+)?(myself|kms|die)/i,
       /n+i+g+(e|a)+r+/i,
       /f+a+g+g+o+t+/i,
       /f+u+x+k+/i
@@ -870,6 +911,16 @@ Answer with numbers only, no explanation.`;
     if (skipPhrases.some(p => checkText.includes(p))) return false;
 
     return false;
+  }
+
+  /** Higher = scan sooner (self-harm / severe harm before bulk page chrome). */
+  function getToxicityScanPriority(text) {
+    if (!text || typeof text !== 'string') return 0;
+    const t = normalizeText(text);
+    if (/\b(kms|kys)\b|kill myself|kill yourself|want to (die|kill)|end my life|suicid|selfharm|self harm/.test(t)) return 100;
+    if (/rape|molest|pedophil|groom|how old are you|your address/.test(t)) return 80;
+    if (/\bfuck\b|\bshit\b|\bbitch\b|\bass\b|\bnigg|\bfaggot|\bcunt\b/.test(t)) return 20;
+    return 0;
   }
 
   function toxicityBadgeAllowedForLength(result, toCheck) {
@@ -1251,6 +1302,8 @@ ${exampleLines}`;
   // Only skip badging for huge containers; allow chat-style elements (e.g. <p> with <b>+spans) so badge stays visible.
   function shouldBadgeElement(element, fullText) {
     if (!element) return false;
+    if (element.tagName === 'TEXTAREA' || element.tagName === 'INPUT') return true;
+    if (element.isContentEditable) return true;
     if (element.children.length > 12) return false;
     if (fullText && fullText.length > 500) return false;
     return true;
@@ -1273,13 +1326,8 @@ ${exampleLines}`;
   function addToxicBadge(element, hoverTitle) {
     if (!element) return;
     if (!document.body.contains(element)) return;
-    if (element.querySelector('.safeplay-toxic')) return;
-    var target = element;
-    while (target && !isElementVisible(target) && target !== document.body) {
-      target = target.parentElement;
-    }
-    if (!target || target === document.body) target = element;
-    
+    if (element.querySelector && element.querySelector('.safeplay-toxic')) return;
+
     const badge = document.createElement('span');
     badge.className = 'safeplay-toxic';
     badge.setAttribute('data-safeplay-badge', '1');
@@ -1300,7 +1348,28 @@ ${exampleLines}`;
       visibility: visible !important;
       vertical-align: middle !important;
     `;
-    
+
+    if (element.tagName === 'TEXTAREA' || element.tagName === 'INPUT' || element.isContentEditable) {
+      const anchor = element.parentElement || element;
+      if (anchor.querySelector && anchor.querySelector('.safeplay-toxic')) return;
+      try {
+        anchor.insertBefore(badge, element.nextSibling);
+        console.log('[SafePlayAI] \uD83C\uDFF7\uFE0F Added TOXIC badge (editor)');
+        toxLog('BADGE', 'badge_appended_editor', { tag: element.tagName, title: hoverTitle || null });
+      } catch (e) {
+        console.warn('[SafePlayAI] Could not add editor badge:', e);
+        return;
+      }
+      appendToxicBadgeDismiss(badge);
+      return;
+    }
+
+    var target = element;
+    while (target && !isElementVisible(target) && target !== document.body) {
+      target = target.parentElement;
+    }
+    if (!target || target === document.body) target = element;
+
     try {
       target.appendChild(badge);
       console.log("[SafePlayAI] \uD83C\uDFF7\uFE0F Added TOXIC badge");
@@ -1317,6 +1386,10 @@ ${exampleLines}`;
       }
     }
 
+    appendToxicBadgeDismiss(badge);
+  }
+
+  function appendToxicBadgeDismiss(badge) {
     const dismiss = document.createElement('button');
     dismiss.type = 'button';
     dismiss.className = 'safeplay-toxic-dismiss';
@@ -1345,6 +1418,210 @@ ${exampleLines}`;
     try {
       if (badge.parentNode) badge.parentNode.insertBefore(dismiss, badge.nextSibling);
     } catch (_) {}
+  }
+
+  // ============================================================================
+  // TEXT EDITORS — textarea, contenteditable, text inputs (not in static DOM scan)
+  // ============================================================================
+
+  function isTextLikeInput(el) {
+    if (!el || el.tagName !== 'INPUT') return false;
+    const type = (el.getAttribute('type') || 'text').toLowerCase();
+    return type === 'text' || type === 'search' || type === 'email' || type === 'url' || type === 'tel' || type === '';
+  }
+
+  function isUserEditableField(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    if (isTextLikeInput(el)) return true;
+    if (el.isContentEditable) return true;
+    const ce = el.getAttribute && el.getAttribute('contenteditable');
+    if (ce !== null && String(ce).toLowerCase() !== 'false') return true;
+    if (el.getAttribute('role') === 'textbox') return true;
+    return false;
+  }
+
+  function shouldSkipEditableField(el) {
+    if (!el) return true;
+    try {
+      const type = (el.getAttribute('type') || '').toLowerCase();
+      if (type === 'hidden' || type === 'file' || type === 'password' || type === 'checkbox' || type === 'radio' || type === 'button' || type === 'submit') return true;
+      if (el.classList && el.classList.contains('hidden')) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function isVisibleUserEditable(el) {
+    if (!el || !document.body.contains(el)) return false;
+    if (shouldSkipEditableField(el)) return false;
+    try {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 24 || rect.height < 14) return false;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getEditableFieldRawText(el) {
+    if (!el) return '';
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return el.value || '';
+    return el.innerText || el.textContent || '';
+  }
+
+  function chunkEditableTextForScan(raw, maxChunk, minChunk) {
+    maxChunk = maxChunk || 500;
+    minChunk = minChunk || 3;
+    const chunks = [];
+    const text = String(raw || '').replace(/\r\n/g, '\n');
+    if (!text) return chunks;
+    const trimmedAll = text.trim();
+    if (trimmedAll.length >= minChunk && trimmedAll.length <= maxChunk) {
+      chunks.push(trimmedAll);
+      return chunks;
+    }
+    const lines = text.split('\n');
+    for (let li = 0; li < lines.length; li++) {
+      let line = lines[li].trim();
+      if (line.length < minChunk) continue;
+      while (line.length > maxChunk) {
+        chunks.push(line.slice(0, maxChunk));
+        line = line.slice(maxChunk).trim();
+      }
+      if (line.length >= minChunk) chunks.push(line);
+    }
+    return chunks;
+  }
+
+  function editableFieldStableId(el) {
+    if (el.id) return String(el.tagName) + '#' + el.id;
+    const name = el.getAttribute('name');
+    if (name) return String(el.tagName) + '[name=' + name + ']';
+    const cls = (el.className && typeof el.className === 'string') ? el.className.trim().split(/\s+/)[0] : '';
+    if (cls) return String(el.tagName) + '.' + cls;
+    return String(el.tagName) + '@' + (el.getBoundingClientRect ? Math.round(el.getBoundingClientRect().top) : 0);
+  }
+
+  function collectEditableFieldCandidates(processedTexts, skipWordsSet, isLikelyUIOrKeyboard) {
+    const out = [];
+    const selector = 'textarea, input[type="text"], input[type="search"], input:not([type]), [contenteditable="true"], [contenteditable=""], [contenteditable], [role="textbox"]';
+    const seen = new Set();
+    document.querySelectorAll(selector).forEach(function (el) {
+      if (!isUserEditableField(el) || !isVisibleUserEditable(el)) return;
+      if (seen.has(el)) return;
+      seen.add(el);
+      const fieldId = editableFieldStableId(el);
+      const parts = chunkEditableTextForScan(getEditableFieldRawText(el));
+      for (let pi = 0; pi < parts.length; pi++) {
+        const part = parts[pi];
+        const lower = part.toLowerCase();
+        const textKey = 'editable:' + fieldId + ':' + lower;
+        if (processedTexts.has(textKey)) continue;
+        if (skipWordsSet.has(lower)) continue;
+        if (isLikelyUIOrKeyboard(part)) continue;
+        if (isLikelyCodeOrAd(part)) continue;
+        processedTexts.add(textKey);
+        out.push({
+          text: part,
+          textForToxicity: part,
+          username: null,
+          element: el,
+          textKey: textKey,
+          isEditableField: true
+        });
+      }
+    });
+    return out;
+  }
+
+  function pushEditableMessagesFromContainer(container, newMessages, reappliedRef) {
+    if (!container) return;
+    const selector = 'textarea, input[type="text"], input[type="search"], input:not([type]), [contenteditable="true"], [contenteditable=""], [contenteditable], [role="textbox"]';
+    container.querySelectorAll(selector).forEach(function (el) {
+      if (!isUserEditableField(el) || !isVisibleUserEditable(el)) return;
+      const fieldId = editableFieldStableId(el);
+      const parts = chunkEditableTextForScan(getEditableFieldRawText(el));
+      for (let pi = 0; pi < parts.length; pi++) {
+        const text = parts[pi];
+        const textKey = 'editable:' + fieldId + ':' + text.toLowerCase();
+        const parsed = parseChatLine(text);
+        if (toxicTexts.has(textKey)) {
+          if (reappliedRef && !(el.parentElement && el.parentElement.querySelector('.safeplay-toxic'))) {
+            addToxicBadge(el);
+            reappliedRef.count++;
+          }
+          continue;
+        }
+        if (checkedTexts.has(textKey)) continue;
+        newMessages.push({
+          text,
+          textForToxicity: parsed.messagePart || text,
+          username: parsed.username,
+          element: el,
+          textKey,
+          isEditableField: true
+        });
+      }
+    });
+  }
+
+  const ACCESSIBILITY_ATTRS = ['aria-label', 'aria-description', 'title', 'alt'];
+
+  function collectAccessibilityAttributeCandidates(processedTexts, skipWordsSet, isLikelyUIOrKeyboard) {
+    const out = [];
+    const seen = new Set();
+    document.querySelectorAll('*').forEach(function (el) {
+      if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'META', 'LINK', 'HEAD'].includes(el.tagName)) return;
+      for (let ai = 0; ai < ACCESSIBILITY_ATTRS.length; ai++) {
+        const attr = ACCESSIBILITY_ATTRS[ai];
+        const raw = el.getAttribute(attr);
+        if (!raw) continue;
+        const val = raw.trim();
+        if (val.length < 3 || val.length > 500) continue;
+        if (isLikelyCodeOrAd(val)) continue;
+        const textKey = 'attr:' + attr + ':' + val.toLowerCase();
+        if (processedTexts.has(textKey) || seen.has(textKey)) continue;
+        if (skipWordsSet.has(val.toLowerCase())) continue;
+        if (isLikelyUIOrKeyboard(val) && !containsToxicWords(val)) continue;
+        processedTexts.add(textKey);
+        seen.add(textKey);
+        out.push({
+          text: val,
+          textForToxicity: val,
+          username: null,
+          element: el,
+          textKey: textKey,
+          fromAttribute: attr
+        });
+      }
+    });
+    return out;
+  }
+
+  let editableInputDebounceTimer = null;
+  function scheduleScanFromEditableInput() {
+    if (editableInputDebounceTimer) clearTimeout(editableInputDebounceTimer);
+    editableInputDebounceTimer = setTimeout(function () {
+      editableInputDebounceTimer = null;
+      if (!document.body || isScanning) return;
+      toxLog('SCAN', 'editable_input_debounced_mainScan', {});
+      mainScan();
+    }, 1200);
+  }
+
+  function installEditableInputWatchers() {
+    if (window.__safeplayaiEditableWatchers) return;
+    window.__safeplayaiEditableWatchers = true;
+    document.addEventListener('input', function (ev) {
+      if (isUserEditableField(ev.target)) scheduleScanFromEditableInput();
+    }, true);
+    document.addEventListener('change', function (ev) {
+      if (isUserEditableField(ev.target)) scheduleScanFromEditableInput();
+    }, true);
+    console.log('[SafePlayAI] Editable field watchers active (textarea / contenteditable)');
+    toxLog('BOOT', 'editable_input_watchers_installed', {});
   }
 
   // ============================================================================
@@ -1407,6 +1684,10 @@ ${exampleLines}`;
       });
     }
     
+    const reappliedEditable = { count: 0 };
+    pushEditableMessagesFromContainer(container, newMessages, reappliedEditable);
+    reapplied += reappliedEditable.count;
+
     if (reapplied > 0) {
       console.log("[SafePlayAI]   ↳ Reapplied", reapplied, "badges");
     }
@@ -1459,6 +1740,7 @@ ${exampleLines}`;
       const processedTexts = new Set();
       const skipWordsSet = new Set(['send', 'type', 'enter', 'click', 'button', 'submit', 'cancel', 'ok', 'close', 'search', 'menu', 'home', 'about', 'loading', 'please wait']);
       function isLikelyUIOrKeyboard(t) {
+        if (containsToxicWords(t)) return false;
         const lower = t.toLowerCase().trim();
         if (t.length < 3 || t.length > 200) return true;
         if (t.length > 80) return false;
@@ -1532,7 +1814,39 @@ ${exampleLines}`;
           textKey: lowerText
         });
       }
+
+      const editableCandidates = collectEditableFieldCandidates(processedTexts, skipWordsSet, isLikelyUIOrKeyboard);
+      if (editableCandidates.length > 0) {
+        textElements.push.apply(textElements, editableCandidates);
+      }
+      toxLog('DOM', 'scanPageText_editable_fields', {
+        editableChunks: editableCandidates.length,
+        samples: editableCandidates.slice(0, 8).map(function (te) {
+          return { preview: (te.textForToxicity || te.text || '').substring(0, 100), tag: te.element && te.element.tagName };
+        })
+      });
+
+      const attrCandidates = collectAccessibilityAttributeCandidates(processedTexts, skipWordsSet, isLikelyUIOrKeyboard);
+      if (attrCandidates.length > 0) {
+        textElements.push.apply(textElements, attrCandidates);
+      }
+      toxLog('DOM', 'scanPageText_accessibility_attrs', {
+        attrChunks: attrCandidates.length,
+        samples: attrCandidates.slice(0, 8).map(function (te) {
+          return {
+            preview: (te.textForToxicity || te.text || '').substring(0, 120),
+            attr: te.fromAttribute,
+            tag: te.element && te.element.tagName
+          };
+        })
+      });
       
+      textElements.sort(function (a, b) {
+        const pa = getToxicityScanPriority(a.textForToxicity || a.text || '');
+        const pb = getToxicityScanPriority(b.textForToxicity || b.text || '');
+        return pb - pa;
+      });
+
       console.log(`[SafePlayAI] 📊 Found ${textElements.length} text elements to check`);
       const colonLike = textElements.filter(function (te) {
         var s = te.textForToxicity || te.text || "";
@@ -1653,7 +1967,7 @@ ${exampleLines}`;
               logBadgePipeline("PAGE", result, "skip", { reason: "length_gt_50_no_match_snippet", toCheckLen: toCheck.length });
               continue;
             }
-            const badgeEl = getMessagePartElement(result.element, result.text);
+            const badgeEl = getBadgeTargetElement(result);
             if (!shouldBadgeElement(badgeEl, result.text)) {
               logBadgePipeline("PAGE", result, "skip", { reason: "shouldBadgeElement_false", childCount: badgeEl && badgeEl.children && badgeEl.children.length });
               continue;
@@ -1852,7 +2166,7 @@ ${exampleLines}`;
             logBadgePipeline("CHAT", result, "skip", { reason: "length_gt_50_no_match_snippet", toCheckLen: toCheck.length });
             continue;
           }
-          const badgeEl = getMessagePartElement(result.element, result.text);
+          const badgeEl = getBadgeTargetElement(result);
           if (!shouldBadgeElement(badgeEl, result.text)) {
             logBadgePipeline("CHAT", result, "skip", { reason: "shouldBadgeElement_false" });
             continue;
@@ -2103,5 +2417,7 @@ ${exampleLines}`;
     }
   }, SCAN_INTERVAL);
   console.log("[SafePlayAI] ⚡ SCAN MODE: Scanning every", SCAN_INTERVAL/1000, "seconds");
+
+  installEditableInputWatchers();
 
 })();

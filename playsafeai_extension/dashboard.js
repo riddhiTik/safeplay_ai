@@ -6,7 +6,7 @@ const CATEGORY_LABELS = ['Sexual content', 'Suicidal', 'Drugs', 'Watch for Preda
 
 // Same patterns as background.js – messages that trigger real-time email alerts (self-harm, grooming, severe threats)
 const HIGHLY_TOXIC_PATTERNS = [
-    'kill yourself', 'kill urself', 'kys', 'end yourself', 'go die', 'go kill yourself',
+    'kill yourself', 'kill urself', 'kys', 'kill myself', 'kms', 'want to kms', 'end yourself', 'go die', 'go kill yourself',
     'where do you live', "what's your address", 'whats your address',
     'can we meet', 'send me your', 'give me your number',
     'what city', 'which school', 'how old are you'

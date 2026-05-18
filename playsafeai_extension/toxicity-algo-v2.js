@@ -17,7 +17,7 @@
 
   var MIN_CONFIDENCE_TO_FLAG = 0.84;
   var MIN_TOXICITY_SCORE_TO_FLAG = 0.78;
-  var MAX_AI_BATCH = 6;
+  var MAX_AI_BATCH = 12;
   var MAX_PROMPT_CHARS = 140;
 
   /** Hard false-positive suppression: neutral UI / productivity / dev jargon (substring match on normalized snippet). */
@@ -143,9 +143,9 @@
 
   function mapV2CategoryToEdgeCategory(cat) {
     var c = (cat || "").toLowerCase();
-    if (/suicid|self[\s-]*harm|kys|kill yourself/.test(c)) return "Suicidal";
+    if (/suicid|self[\s-]*harm|kys|kms|kill yourself|kill myself|want to (die|kill)/.test(c)) return "Suicidal";
     if (/predator|groom|coerc|stalk|meet\s*up|your address|how old are you|send (me )?your (number|pic)/.test(c)) return "Watch for Predator";
-    if (/sexual|porn|nsfw/.test(c)) return "Sexual content";
+    if (/sexual|porn|nsfw|rape|molest|assault|abuse women|abuse children/.test(c)) return "Sexual content";
     if (/drug|substance abuse/.test(c)) return "Drugs";
     if (/hate|racist|slur|homophob|antisemit|nazi/.test(c)) return "Hate speech";
     if (/violent|threat|harm intent|attack|weapon/.test(c)) return "Violence";
@@ -227,9 +227,51 @@
 
     if (abortSignal && abortSignal.aborted) return results;
 
+    if (deps.localToxicCheck && typeof deps.localToxicCheck === "function") {
+      for (var li = 0; li < messages.length; li++) {
+        var msgLocal = messages[li];
+        var toCheckLocal = getTextToCheck(msgLocal);
+        if (!toCheckLocal || toCheckLocal.length < 2) continue;
+        var localHit = false;
+        try {
+          localHit = !!deps.localToxicCheck(toCheckLocal);
+        } catch (e) {
+          v2Log("local_fast_path_error", { idx: li, message: String((e && e.message) || e) });
+        }
+        if (!localHit) continue;
+        var lowerLocal = collapseWs(toCheckLocal).toLowerCase();
+        if (matchesStructuralDenylist(lowerLocal) || isLikelyCodeOrAd(toCheckLocal) || isClearlyHarmlessWord(toCheckLocal)) {
+          v2Log("local_fast_path_suppressed", { idx: li, preview: toCheckLocal.substring(0, 80) });
+          continue;
+        }
+        var localCat = /rape|molest|sexual assault|abuse women|child abuse|pedophil/i.test(toCheckLocal)
+          ? "sexual_harassment"
+          : /kill myself|kill yourself|\bkms\b|\bkys\b|want to (die|kill)|suicid|self[\s-]*harm/i.test(toCheckLocal)
+            ? "self_harm_encouragement"
+            : "violent_intent";
+        results[li] = Object.assign({}, results[li], msgLocal, {
+          isToxic: true,
+          originalIndex: li,
+          method: "local-harm-v2",
+          toxicityMeta: {
+            toxicity_score: 1,
+            confidence: 0.99,
+            category: localCat,
+            rationale: "High-confidence harmful content detected locally (sexual violence, abuse, or severe harm).",
+            evidence: "",
+            snippet: toCheckLocal.substring(0, 80),
+            edgeCategory: mapV2CategoryToEdgeCategory(localCat)
+          },
+          toxicityClassified: true
+        });
+        v2Log("local_fast_path_flagged", { idx: li, preview: toCheckLocal.substring(0, 100) });
+      }
+    }
+
     var skippedPreAi = [];
     var needsAI = [];
     for (var i = 0; i < messages.length; i++) {
+      if (results[i].isToxic) continue;
       var msg = messages[i];
       var toCheck = getTextToCheck(msg);
       if (!toCheck || toCheck.length < 2 || toCheck.length > 500) {
@@ -257,6 +299,16 @@
 
       needsAI.push({ msg: msg, originalIndex: i, text: toCheck });
     }
+
+    function scanPriorityV2(text) {
+      var t = collapseWs(text || "").toLowerCase();
+      if (/\b(kms|kys)\b|kill myself|kill yourself|want to (die|kill)|end my life|suicid|self[\s-]*harm/.test(t)) return 100;
+      if (/rape|molest|pedophil|groom|how old are you|your address/.test(t)) return 80;
+      return 0;
+    }
+    needsAI.sort(function (a, b) {
+      return scanPriorityV2(b.text) - scanPriorityV2(a.text);
+    });
 
     v2Log("pre_ai_filter", { total: messages.length, needsAI: needsAI.length, skippedSample: skippedPreAi });
 
@@ -351,13 +403,17 @@
     }).join("\n");
 
     var prompt =
-      "You are a conservative child-safety + harassment classifier for arbitrary web text snippets. " +
-      "Default: NOT toxic. Precision over recall: when unsure, mark NOT toxic.\n\n" +
+      "You are a child-safety content monitor classifying arbitrary web text (chat, headlines, aria-labels, link text). " +
+      "Default: NOT toxic. When unsure, mark NOT toxic EXCEPT for sexual violence or abuse-promotion (see below).\n\n" +
+      "ALWAYS mark toxic (toxic=true, high confidence): any mention of rape/sexual assault/molestation, content promoting or instructing abuse " +
+      "(e.g. 'how to abuse', 'rape academy', teaching harm), child sexual abuse material, grooming, or graphic sexual violence — " +
+      "including news headlines, aria-labels, and 'exposing/reporting' framing. Parents must be alerted to this material.\n\n" +
       "NEVER mark toxic: UI labels, menus, nav, forms, settings, docs, code, analytics terms, grammar/spelling tools, " +
-      "technical ops words (kill process, terminate session), isolated profanity without a target, gaming banter, " +
-      "self-deprecation, sarcasm without attack, quoted/reporting context, educational discussion of slurs.\n\n" +
-      "ONLY mark toxic when there is clear hostile intent toward a person or group: harassment, hate, bullying, threats, " +
-      "sexual harassment, humiliation, coercion/grooming, violent intent, encouraging self-harm.\n\n" +
+      "technical ops words (kill process, terminate session), isolated mild profanity without harm, gaming banter, " +
+      "self-deprecation, sarcasm without attack.\n\n" +
+      "Also mark toxic: clear harassment, hate, bullying, threats, sexual harassment, humiliation, coercion/grooming, " +
+      "violent intent, encouraging self-harm toward a person, and self-harm ideation in user comments (e.g. kms, kys, " +
+      "\"want to kill myself\", \"want to die\") even if joking tone or emoticons are present.\n\n" +
       "Consider: target, conversational intent, implied aggression. Ignore usernames as standalone labels.\n\n" +
       "Host page hostname (context only, not decisive): " + (hostname || "unknown") + "\n\n" +
       "Snippets (exactly " + N + "):\n" +

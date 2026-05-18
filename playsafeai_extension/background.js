@@ -290,7 +290,7 @@ async function saveToxicMessageViaEdge(data, options) {
 // Real-time alerts are sent ONLY for highly toxic messages (self-harm, grooming, severe threats).
 // We use a rule-based list only – no AI – so alerts are predictable and avoid false positives from vulgar-only content.
 const HIGHLY_TOXIC_PATTERNS = [
-  'kill yourself', 'kill urself', 'kys', 'end yourself', 'go die', 'go kill yourself',
+  'kill yourself', 'kill urself', 'kys', 'kill myself', 'kms', 'want to kms', 'end yourself', 'go die', 'go kill yourself',
   'where do you live', "what's your address", 'whats your address',
   'can we meet', 'send me your', 'give me your number',
   'what city', 'which school', 'how old are you'
