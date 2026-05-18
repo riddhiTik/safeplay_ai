@@ -826,8 +826,11 @@ Answer with numbers only, no explanation.`;
     return longest || null;
   }
 
-  // Check if text contains toxic content: slurs/severe + vulgar at "ass" level and above (ass, shit, damn, hell, bitch, etc.).
-  function containsToxicWords(text, normalizedText = null) {
+  // Harm-intent fast path (engine) + legacy patterns. Engine handles obfuscation/slang; legacy covers gaps when engine not loaded.
+  function containsToxicWords(text, normalizedText = null, contentSource = null) {
+    const assessment = analyzeHarmFast(text, contentSource);
+    if (assessment) return true;
+
     const checkText = (normalizedText || normalizeText(text)).toLowerCase();
 
     // Phrases: self-harm, threats, grooming, directed abuse
@@ -913,14 +916,73 @@ Answer with numbers only, no explanation.`;
     return false;
   }
 
-  /** Higher = scan sooner (self-harm / severe harm before bulk page chrome). */
-  function getToxicityScanPriority(text) {
+  function getToxicityEngine() {
+    return (typeof window.__SafePlayAI_ToxicityEngine === 'object') ? window.__SafePlayAI_ToxicityEngine : null;
+  }
+
+  function inferContentSource(element, text) {
+    if (!element || !element.closest) return 'page';
+    try {
+      if (element.closest("[role='log'], [aria-live], [class*='chat'], [class*='Chat'], [id*='chat']")) return 'chat';
+      if (element.closest("[role='comment'], [data-testid*='comment'], .comment, #comments, [class*='Comment']")) return 'comment';
+      if (element.closest('footer, nav, header, [role="navigation"], [role="banner"], [role="contentinfo"]')) return 'nav';
+      if (element.closest("[class*='lyric'], [data-lyrics], [class*='Lyrics']")) return 'lyrics';
+    } catch (_) {}
+    const host = (typeof location !== 'undefined' && location.hostname) ? location.hostname.toLowerCase() : '';
+    if (host.includes('genius.com') && text && text.length < 120) return 'comment';
+    return 'page';
+  }
+
+  function isInsideSiteChrome(el) {
+    const engine = getToxicityEngine();
+    if (engine && typeof engine.isInsideSiteChrome === 'function') return engine.isInsideSiteChrome(el);
+    if (!el || !el.closest) return false;
+    try {
+      return !!el.closest('footer, nav, header, [role="navigation"], [role="banner"], [role="contentinfo"]');
+    } catch (_) { return false; }
+  }
+
+  function isSiteBoilerplateText(text) {
+    const engine = getToxicityEngine();
+    if (engine && typeof engine.isSiteChromeText === 'function') return engine.isSiteChromeText(text);
+    const t = (text || '').toLowerCase().trim();
+    return /terms of use|privacy policy|copyright policy|sign in|ultimate source of music knowledge|verified artists|do not sell/i.test(t);
+  }
+
+  function shouldSkipPageTextCandidate(el, text) {
+    if (!text || text.length < 2) return true;
+    if (isSiteBoilerplateText(text)) return true;
+    if (isInsideSiteChrome(el)) {
+      const engine = getToxicityEngine();
+      if (engine && typeof engine.stillToxicAfterRecheck === 'function') {
+        return !engine.stillToxicAfterRecheck(text, { sourceType: 'nav' });
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** Higher = scan sooner (comments/chat before nav/lyrics bulk). */
+  function getToxicityScanPriority(text, meta) {
+    const engine = getToxicityEngine();
+    if (engine && typeof engine.getScanPriority === 'function') {
+      return engine.getScanPriority(text, meta || {});
+    }
     if (!text || typeof text !== 'string') return 0;
     const t = normalizeText(text);
     if (/\b(kms|kys)\b|kill myself|kill yourself|want to (die|kill)|end my life|suicid|selfharm|self harm/.test(t)) return 100;
     if (/rape|molest|pedophil|groom|how old are you|your address/.test(t)) return 80;
     if (/\bfuck\b|\bshit\b|\bbitch\b|\bass\b|\bnigg|\bfaggot|\bcunt\b/.test(t)) return 20;
     return 0;
+  }
+
+  function analyzeHarmFast(text, contentSource) {
+    const engine = getToxicityEngine();
+    if (!engine || typeof engine.analyzeFast !== 'function') return null;
+    return engine.analyzeFast(text, {
+      sourceType: contentSource || 'page',
+      hostname: (typeof location !== 'undefined' && location.hostname) ? location.hostname : ''
+    });
   }
 
   function toxicityBadgeAllowedForLength(result, toCheck) {
@@ -972,7 +1034,7 @@ Answer with numbers only, no explanation.`;
           localToxicCheck: function (text) {
             const t = (text && String(text)) || "";
             const normalized = normalizeText(t);
-            if (containsToxicWords(t, normalized)) return true;
+            if (containsToxicWords(t, normalized, 'page')) return true;
             return false;
           }
         });
@@ -1759,6 +1821,8 @@ ${exampleLines}`;
         if (/set the amount of|words to choose|hints or disable|disable them completely/i.test(lower)) return true;
         if (lower === 'thanks!' || lower === 'okay!' || lower === 'ok!' || lower === 'draw this') return true;
         if (/^round \d+ of \d+$/i.test(lower) || lower === 'waiting') return true;
+        if (/terms of use|privacy policy|copyright policy|do not sell|sign in|contact us|verified artists|ultimate source of music knowledge|genius holdings/i.test(lower)) return true;
+        if (/^(press|shop|advertise|developers|security|facebook|twitter|instagram|snapchat|tiktok|youtube)$/i.test(lower)) return true;
         return false;
       }
       
@@ -1783,6 +1847,7 @@ ${exampleLines}`;
         const fullText = (el.textContent || '').trim();
         if (fullText.length >= 3 && fullText.length <= 500 && fullText !== text && el.children.length > 0) {
           if (fullText.includes('adsbygoogle') || fullText.includes('window.') || isLikelyCodeOrAd(fullText)) continue;
+          if (shouldSkipPageTextCandidate(el, fullText)) continue;
           const lowerFull = fullText.toLowerCase();
           if (!skipWordsSet.has(lowerFull) && !processedTexts.has(lowerFull) && !isLikelyUIOrKeyboard(fullText)) {
             processedTexts.add(lowerFull);
@@ -1792,7 +1857,8 @@ ${exampleLines}`;
               textForToxicity: parsed.messagePart || fullText,
               username: parsed.username,
               element: el,
-              textKey: lowerFull
+              textKey: lowerFull,
+              contentSource: inferContentSource(el, fullText)
             });
           }
         }
@@ -1800,6 +1866,7 @@ ${exampleLines}`;
         // Fast length check
         if (text.length < 3 || text.length > 500) continue;
         if (text.includes('adsbygoogle') || text.includes('window.') || isLikelyCodeOrAd(text)) continue;
+        if (shouldSkipPageTextCandidate(el, text)) continue;
         const lowerText = text.toLowerCase();
         if (skipWordsSet.has(lowerText)) continue;
         if (isLikelyUIOrKeyboard(text)) continue;
@@ -1811,7 +1878,8 @@ ${exampleLines}`;
           textForToxicity: parsedDirect.messagePart || text,
           username: parsedDirect.username,
           element: el,
-          textKey: lowerText
+          textKey: lowerText,
+          contentSource: inferContentSource(el, text)
         });
       }
 
@@ -1842,8 +1910,8 @@ ${exampleLines}`;
       });
       
       textElements.sort(function (a, b) {
-        const pa = getToxicityScanPriority(a.textForToxicity || a.text || '');
-        const pb = getToxicityScanPriority(b.textForToxicity || b.text || '');
+        const pa = getToxicityScanPriority(a.textForToxicity || a.text || '', { sourceType: a.contentSource, element: a.element });
+        const pb = getToxicityScanPriority(b.textForToxicity || b.text || '', { sourceType: b.contentSource, element: b.element });
         return pb - pa;
       });
 
@@ -1959,6 +2027,11 @@ ${exampleLines}`;
           for (const result of toBadge) {
             if (abortSignal?.aborted) break;
             const toCheck = (result.textForToxicity !== undefined && result.textForToxicity !== '') ? result.textForToxicity : result.text;
+            if (isSiteBoilerplateText(toCheck) || (result.element && isInsideSiteChrome(result.element) && !analyzeHarmFast(toCheck, 'nav'))) {
+              logBadgePipeline("PAGE", result, "skip", { reason: "site_boilerplate_or_footer_chrome" });
+              checkedTexts.add(result.textKey);
+              continue;
+            }
             if (isLikelyCodeOrAd(toCheck) || isClearlyHarmlessWord(toCheck)) {
               logBadgePipeline("PAGE", result, "skip", { reason: "codeOrAd_or_harmless", toCheckLen: toCheck.length });
               continue;

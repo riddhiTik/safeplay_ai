@@ -1,12 +1,11 @@
 /**
  * SafePlayAI / SentryPlus — Toxicity algorithm v2 (semantic, precision-first).
- * Loaded before content-v2.js. Exposes window.__SafePlayAI_ToxicityV2.checkToxicityBatchV2
- *
- * v1 remains in content-v2.js unchanged. v2 is semantic-first; when the LLM is unavailable
- * (rate limits / errors), optional deps.localToxicCheck (content script profanity matcher) is used.
+ * Requires toxicity-engine.js (harm-intent layers). Exposes checkToxicityBatchV2.
  */
 (function (global) {
   "use strict";
+
+  var Engine = typeof global.__SafePlayAI_ToxicityEngine === "object" ? global.__SafePlayAI_ToxicityEngine : null;
 
   function v2Log(event, data) {
     var on = typeof window !== "undefined" && (typeof window.__SAFEPLAY_TOX_LOG === "undefined" ? true : !!window.__SAFEPLAY_TOX_LOG);
@@ -188,10 +187,85 @@
     var score = typeof obj.toxicity_score === "number" ? obj.toxicity_score : parseFloat(obj.toxicity_score || obj.score || 0) || 0;
     var conf = typeof obj.confidence === "number" ? obj.confidence : parseFloat(obj.confidence || obj.conf || 0) || 0;
     var cat = (obj.category || obj.cat || "").toString().trim() || null;
+    var sub = (obj.subtype || obj.sub || "").toString().trim() || null;
+    var sev = (obj.severity || "").toString().trim() || null;
     var why = (obj.rationale || obj.why || obj.reason || "").toString().trim();
     var evidence = (obj.contextual_evidence || obj.evidence || "").toString().trim();
     var snippet = (obj.snippet || "").toString().trim();
-    return { oneBased: oneBased, toxic: toxic, score: score, conf: conf, category: cat, rationale: why, evidence: evidence, snippet: snippet };
+    var childRisk = parseFloat(obj.child_safety_risk || obj.child_risk || 0) || 0;
+    var manip = parseFloat(obj.manipulation_score || 0) || 0;
+    var escalation = parseFloat(obj.escalation_score || 0) || 0;
+    var intent = (obj.intent || "").toString().trim() || null;
+    var target = (obj.target || "").toString().trim() || null;
+    var requiresReview = !!(obj.requires_human_review === true);
+    return {
+      oneBased: oneBased, toxic: toxic, score: score, conf: conf, category: cat, subtype: sub, severity: sev,
+      rationale: why, evidence: evidence, snippet: snippet, childRisk: childRisk, manip: manip,
+      escalation: escalation, intent: intent, target: target, requiresReview: requiresReview
+    };
+  }
+
+  function applyEngineFastPath(msg, text, idx, results) {
+    if (!Engine || typeof Engine.analyzeFast !== "function") return false;
+    var ctx = {
+      sourceType: msg.contentSource || msg.sourceType || "page",
+      hostname: (typeof location !== "undefined" && location.hostname) ? location.hostname : ""
+    };
+    var assessment = Engine.analyzeFast(text, ctx);
+    if (!assessment) return false;
+    var meta = Engine.assessmentToToxicityMeta(assessment, text);
+    results[idx] = Object.assign({}, results[idx], msg, {
+      isToxic: true,
+      originalIndex: idx,
+      method: "engine-fast-v3",
+      toxicityMeta: meta,
+      toxicityClassified: true
+    });
+    v2Log("engine_fast_flagged", { idx: idx, category: assessment.category, severity: assessment.severity, preview: text.substring(0, 100) });
+    return true;
+  }
+
+  function buildMetaFromRow(row, item, toxic) {
+    if (!toxic) return null;
+    var base = {
+      toxicity_score: row.score,
+      confidence: row.conf,
+      category: row.category,
+      subtype: row.subtype,
+      severity: row.severity,
+      rationale: row.rationale || "Semantic classifier detected harmful intent.",
+      evidence: row.evidence,
+      snippet: (row.snippet || item.text).substring(0, 80),
+      edgeCategory: mapV2CategoryToEdgeCategory(row.category || row.rationale),
+      child_safety_risk: row.childRisk,
+      manipulation_score: row.manip,
+      escalation_score: row.escalation,
+      intent: row.intent,
+      target: row.target,
+      requires_human_review: row.requiresReview
+    };
+    if (Engine && typeof Engine.assessmentToToxicityMeta === "function") {
+      return Object.assign({}, Engine.assessmentToToxicityMeta({
+        category: row.category,
+        subtype: row.subtype,
+        semantic_reasoning: row.rationale,
+        severity: row.severity || "concerning",
+        confidence: row.conf,
+        toxicity_score: row.score,
+        child_safety_risk: row.childRisk,
+        manipulation_score: row.manip,
+        escalation_score: row.escalation,
+        requires_human_review: row.requiresReview,
+        contextual_explanation: row.evidence,
+        edgeCategory: base.edgeCategory,
+        intent: row.intent,
+        target: row.target,
+        directness: "unknown",
+        matched_patterns: row.subtype ? [row.subtype] : [],
+        suggested_action: row.severity === "critical" ? "alert_parent_immediately" : "flag_content"
+      }, item.text), base);
+    }
+    return base;
   }
 
   /**
@@ -226,6 +300,13 @@
     var results = messages.map(function (msg, i) { return baseResult(msg, i); });
 
     if (abortSignal && abortSignal.aborted) return results;
+
+    for (var ei = 0; ei < messages.length; ei++) {
+      var engText = getTextToCheck(messages[ei]);
+      if (!engText || engText.length < 2) continue;
+      if (results[ei].isToxic) continue;
+      applyEngineFastPath(messages[ei], engText, ei, results);
+    }
 
     if (deps.localToxicCheck && typeof deps.localToxicCheck === "function") {
       for (var li = 0; li < messages.length; li++) {
@@ -300,14 +381,20 @@
       needsAI.push({ msg: msg, originalIndex: i, text: toCheck });
     }
 
-    function scanPriorityV2(text) {
-      var t = collapseWs(text || "").toLowerCase();
+    function scanPriorityV2(item) {
+      if (Engine && typeof Engine.getScanPriority === "function") {
+        return Engine.getScanPriority(item.text, {
+          sourceType: item.msg.contentSource || item.msg.sourceType,
+          element: item.msg.element
+        });
+      }
+      var t = collapseWs(item.text || "").toLowerCase();
       if (/\b(kms|kys)\b|kill myself|kill yourself|want to (die|kill)|end my life|suicid|self[\s-]*harm/.test(t)) return 100;
       if (/rape|molest|pedophil|groom|how old are you|your address/.test(t)) return 80;
       return 0;
     }
     needsAI.sort(function (a, b) {
-      return scanPriorityV2(b.text) - scanPriorityV2(a.text);
+      return scanPriorityV2(b) - scanPriorityV2(a);
     });
 
     v2Log("pre_ai_filter", { total: messages.length, needsAI: needsAI.length, skippedSample: skippedPreAi });
@@ -328,11 +415,14 @@
     }
 
     function applyFallbackToItem(item) {
-      var fn = deps.localToxicCheck;
       var oi = item.originalIndex;
       var text = item.text;
+      if (applyEngineFastPath(item.msg, text, oi, results)) return;
+
+      var fn = deps.localToxicCheck;
       if (!fn || typeof fn !== "function") {
         v2Log("local_fallback_unavailable", { oi: oi });
+        results[oi] = Object.assign({}, results[oi], { toxicityClassified: true });
         return;
       }
       var toxic = false;
@@ -354,7 +444,7 @@
             toxicity_score: 1,
             confidence: 0.99,
             category: "targeted_abuse",
-            rationale: "Offline profanity safety check (AI temporarily unavailable).",
+            rationale: "Offline legacy pattern check (AI temporarily unavailable).",
             evidence: "",
             snippet: text.substring(0, 80),
             edgeCategory: mapV2CategoryToEdgeCategory("targeted_abuse")
@@ -402,30 +492,14 @@
       return (j + 1) + ". \"" + x.text.substring(0, MAX_PROMPT_CHARS).replace(/"/g, "'") + "\"";
     }).join("\n");
 
-    var prompt =
-      "You are a child-safety content monitor classifying arbitrary web text (chat, headlines, aria-labels, link text). " +
-      "Default: NOT toxic. When unsure, mark NOT toxic EXCEPT for sexual violence or abuse-promotion (see below).\n\n" +
-      "ALWAYS mark toxic (toxic=true, high confidence): any mention of rape/sexual assault/molestation, content promoting or instructing abuse " +
-      "(e.g. 'how to abuse', 'rape academy', teaching harm), child sexual abuse material, grooming, or graphic sexual violence — " +
-      "including news headlines, aria-labels, and 'exposing/reporting' framing. Parents must be alerted to this material.\n\n" +
-      "NEVER mark toxic: UI labels, menus, nav, forms, settings, docs, code, analytics terms, grammar/spelling tools, " +
-      "technical ops words (kill process, terminate session), isolated mild profanity without harm, gaming banter, " +
-      "self-deprecation, sarcasm without attack.\n\n" +
-      "Also mark toxic: clear harassment, hate, bullying, threats, sexual harassment, humiliation, coercion/grooming, " +
-      "violent intent, encouraging self-harm toward a person, and self-harm ideation in user comments (e.g. kms, kys, " +
-      "\"want to kill myself\", \"want to die\") even if joking tone or emoticons are present.\n\n" +
-      "Consider: target, conversational intent, implied aggression. Ignore usernames as standalone labels.\n\n" +
-      "Host page hostname (context only, not decisive): " + (hostname || "unknown") + "\n\n" +
-      "Snippets (exactly " + N + "):\n" +
-      lines +
-      "\n\nReply with ONLY one JSON object (no markdown fences). Shape: {\"results\":[ ... ]}.\n" +
-      "The results array must have exactly " + N + " objects in order i=1 through i=" + N + ".\n" +
-      "Each object fields: i (number 1.." + N + "), toxic (boolean), toxicity_score (0-1), confidence (0-1), " +
-      "category (string or null), rationale (string), contextual_evidence (string), snippet (string).\n" +
-      "If toxic is true, category must be one of: harassment, hate_speech, bullying, threats, sexual_harassment, " +
-      "humiliation, extremist_rhetoric, targeted_abuse, violent_intent, self_harm_encouragement, manipulation_coercion.\n" +
-      "rationale must be one specific sentence (e.g. who is targeted and why). snippet <= 80 chars, the minimal span supporting a toxic=true decision.\n" +
-      "If toxic is false: category null, rationale a brief non-toxic explanation.";
+    var prompt = (Engine && typeof Engine.buildChildSafetyPrompt === "function")
+      ? Engine.buildChildSafetyPrompt(hostname, N) + "\n\nSnippets:\n" + lines
+      : (
+        "You are a child-safety harm-intent classifier. Prioritize manipulation, grooming, self-harm, targeted abuse over profanity.\n\n" +
+        "Hostname: " + (hostname || "unknown") + "\nSnippets (" + N + "):\n" + lines +
+        "\n\nJSON only {\"results\":[...]} with fields i, toxic, toxicity_score, confidence, category, subtype, severity, " +
+        "intent, target, child_safety_risk, manipulation_score, escalation_score, requires_human_review, rationale, contextual_evidence, snippet."
+      );
 
     var aiResponse = await askAI(prompt, Math.min(900, 120 + N * 110));
 
@@ -506,17 +580,7 @@
       });
 
       var oi = item.originalIndex;
-      var meta = toxic
-        ? {
-            toxicity_score: row.score,
-            confidence: row.conf,
-            category: row.category,
-            rationale: row.rationale || "Model indicated targeted hostility at high confidence.",
-            evidence: row.evidence,
-            snippet: (row.snippet || item.text).substring(0, 80),
-            edgeCategory: mapV2CategoryToEdgeCategory(row.category || row.rationale)
-          }
-        : null;
+      var meta = buildMetaFromRow(row, item, toxic);
 
       results[oi] = Object.assign({}, results[oi], item.msg, {
         isToxic: toxic,
@@ -541,6 +605,6 @@
 
   global.__SafePlayAI_ToxicityV2 = {
     checkToxicityBatchV2: checkToxicityBatchV2,
-    version: "2.0.0"
+    version: "3.0.0"
   };
 })(typeof window !== "undefined" ? window : self);
