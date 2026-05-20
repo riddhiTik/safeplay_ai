@@ -25,6 +25,18 @@
     localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
   }
 
+  var onChangedListeners = [];
+
+  function notifyStorageChanged(changes) {
+    onChangedListeners.forEach(function (cb) {
+      try {
+        cb(changes, "local");
+      } catch (err) {
+        console.error("[SafePlaySite] storage.onChanged listener error:", err);
+      }
+    });
+  }
+
   var storageLocal = {
     get: function (keys, callback) {
       var result = {};
@@ -43,23 +55,41 @@
       if (typeof callback === "function") callback(result);
     },
     set: function (items, callback) {
+      var changes = {};
       Object.keys(items || {}).forEach(function (k) {
-        writeKey(k, items[k]);
+        var oldValue = readKey(k);
+        var newValue = items[k];
+        writeKey(k, newValue);
+        changes[k] = { oldValue: oldValue, newValue: newValue };
       });
       if (typeof callback === "function") callback();
+      if (Object.keys(changes).length) notifyStorageChanged(changes);
     },
     remove: function (keys, callback) {
       var list = Array.isArray(keys) ? keys : [keys];
+      var changes = {};
       list.forEach(function (k) {
+        var oldValue = readKey(k);
         localStorage.removeItem(k);
+        changes[k] = { oldValue: oldValue, newValue: undefined };
       });
       if (typeof callback === "function") callback();
+      if (Object.keys(changes).length) notifyStorageChanged(changes);
     }
   };
 
   window.chrome = window.chrome || {};
   window.chrome.storage = window.chrome.storage || {};
   window.chrome.storage.local = storageLocal;
+  window.chrome.storage.onChanged = {
+    addListener: function (callback) {
+      if (typeof callback === "function") onChangedListeners.push(callback);
+    },
+    removeListener: function (callback) {
+      var idx = onChangedListeners.indexOf(callback);
+      if (idx !== -1) onChangedListeners.splice(idx, 1);
+    }
+  };
   window.chrome.runtime = window.chrome.runtime || {
     getURL: function (path) {
       return new URL(path, window.location.origin).href;

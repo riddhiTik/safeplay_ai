@@ -846,15 +846,17 @@ function escapeHtml(text) {
     return div.innerHTML;
 }
 
-// Listen for storage changes (when user logs in from popup)
-chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName === 'local' && (changes.safeplayai_auth_token || changes.safeplayai_user)) {
-        console.log('[Dashboard] Auth state changed, reloading...');
-        loadAuthState().then(() => {
-            updateAuthUI();
-        });
-    }
-});
+// Listen for storage changes (when user logs in from popup or another tab)
+if (chrome.storage && chrome.storage.onChanged && typeof chrome.storage.onChanged.addListener === 'function') {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (areaName === 'local' && (changes.safeplayai_auth_token || changes.safeplayai_user)) {
+            console.log('[Dashboard] Auth state changed, reloading...');
+            loadAuthState().then(() => {
+                updateAuthUI();
+            });
+        }
+    });
+}
 
 // Initialize on page load
 document.addEventListener('DOMContentLoaded', async function() {
@@ -936,35 +938,41 @@ document.addEventListener('DOMContentLoaded', async function() {
     const showLoginFromForgotBtn = document.getElementById('show-login-from-forgot');
     const forgotSubmitBtn = document.getElementById('forgot-submit-btn');
     
-    if (loginBtn) {
-        loginBtn.addEventListener('click', async () => {
-            const email = document.getElementById('login-email').value;
-            const password = document.getElementById('login-password').value;
-            const errorDiv = document.getElementById('login-error');
-            const successDiv = document.getElementById('login-success');
-            
-            errorDiv.textContent = '';
-            successDiv.textContent = '';
-            
-            if (!email || !password) {
-                errorDiv.textContent = 'Please enter email and password';
-                return;
-            }
-            
-            loginBtn.disabled = true;
-            loginBtn.textContent = 'Logging in...';
-            
-            const result = await signIn(email, password);
-            
-            if (result.success) {
-                successDiv.textContent = 'Login successful!';
-                updateAuthUI();
-            } else {
-                errorDiv.textContent = result.error || 'Login failed';
-            }
-            
-            loginBtn.disabled = false;
-            loginBtn.textContent = 'Login';
+    async function handleLoginSubmit() {
+        const email = (document.getElementById('login-email')?.value || '').trim();
+        const password = document.getElementById('login-password')?.value || '';
+        const errorDiv = document.getElementById('login-error');
+        const successDiv = document.getElementById('login-success');
+        if (!loginBtn || !errorDiv || !successDiv) return;
+
+        errorDiv.textContent = '';
+        successDiv.textContent = '';
+
+        if (!email || !password) {
+            errorDiv.textContent = 'Please enter email and password';
+            return;
+        }
+
+        loginBtn.disabled = true;
+        loginBtn.textContent = 'Logging in...';
+
+        const result = await signIn(email, password);
+
+        if (result.success) {
+            successDiv.textContent = 'Login successful!';
+            updateAuthUI();
+        } else {
+            errorDiv.textContent = result.error || 'Login failed';
+        }
+
+        loginBtn.disabled = false;
+        loginBtn.textContent = 'Login';
+    }
+
+    if (loginForm) {
+        loginForm.addEventListener('submit', function (e) {
+            e.preventDefault();
+            handleLoginSubmit();
         });
     }
 
