@@ -155,24 +155,6 @@
         .catch(function (e) {
           return { success: false, error: e.message || "Sign-in failed" };
         });
-    },
-    ensureVisitorId: function () {
-      return new Promise(function (resolve) {
-        storageLocal.get(["safeplayai_visitor_id", "safeplayai_auth_token"], function (r) {
-          if (r.safeplayai_auth_token) {
-            resolve(r.safeplayai_visitor_id || null);
-            return;
-          }
-          if (r.safeplayai_visitor_id) {
-            resolve(r.safeplayai_visitor_id);
-            return;
-          }
-          var id = "web_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
-          storageLocal.set({ safeplayai_visitor_id: id }, function () {
-            resolve(id);
-          });
-        });
-      });
     }
   };
 })();

@@ -33,108 +33,38 @@ let lastMessages = [];
 let userPlan = null;
 let isAdmin = false;
 
-function getFingerprintScriptUrl() {
-    if (window.__SAFEPLAY_WEB__) return null;
-    return chrome.runtime.getURL('libs/fp.umd.min.js');
-}
-
-function loadScript(src) {
-    return new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = src;
-        s.onload = () => resolve();
-        s.onerror = () => reject(new Error('Failed to load ' + src));
-        (document.head || document.documentElement).appendChild(s);
-    });
-}
-
 async function fetchToxicMessagesForDashboard() {
-    if (currentUser && authToken) {
-        const visitorId = await ensureVisitorId();
-        const edgeRes = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
-            method: 'POST',
-            headers: {
-                'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
-                'apikey': SUPABASE_ANON_KEY,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                access_token: authToken,
-                visitor_id: visitorId || undefined
-            })
-        });
-        if (edgeRes.ok) {
-            const edgeJson = await edgeRes.json().catch(() => ({}));
-            if (edgeJson.data && Array.isArray(edgeJson.data)) {
-                return edgeJson.data;
-            }
-        }
-        const userId = currentUser.id;
-        const userResponse = await fetch(
-            `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${userId}&order=created_at.desc`,
-            {
-                headers: {
-                    'apikey': SUPABASE_ANON_KEY,
-                    'Authorization': `Bearer ${authToken}`,
-                    'Content-Type': 'application/json'
-                }
-            }
-        );
-        if (userResponse.ok) {
-            const userRows = await userResponse.json().catch(() => []);
-            return Array.isArray(userRows) ? userRows : [];
-        }
-        return [];
-    }
-    const visitorId = await ensureVisitorId();
-    if (!visitorId) return [];
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
+    if (!currentUser || !authToken) return [];
+    const edgeRes = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
         method: 'POST',
         headers: {
             'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
             'apikey': SUPABASE_ANON_KEY,
             'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ visitor_id: visitorId })
+        body: JSON.stringify({ access_token: authToken })
     });
-    const json = await res.json().catch(() => ({}));
-    return (json.data && Array.isArray(json.data)) ? json.data : [];
-}
-
-async function ensureVisitorId() {
-    if (window.__SAFEPLAY_WEB__ && window.SafePlaySite && typeof SafePlaySite.ensureVisitorId === 'function') {
-        return SafePlaySite.ensureVisitorId();
+    if (edgeRes.ok) {
+        const edgeJson = await edgeRes.json().catch(() => ({}));
+        if (edgeJson.data && Array.isArray(edgeJson.data)) {
+            return edgeJson.data;
+        }
     }
-    return new Promise((resolve) => {
-        chrome.storage.local.get(['safeplayai_visitor_id', 'safeplayai_auth_token'], async (r) => {
-            if (r.safeplayai_auth_token) {
-                resolve(r.safeplayai_visitor_id || null);
-                return;
+    const userResponse = await fetch(
+        `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${currentUser.id}&order=created_at.desc`,
+        {
+            headers: {
+                'apikey': SUPABASE_ANON_KEY,
+                'Authorization': `Bearer ${authToken}`,
+                'Content-Type': 'application/json'
             }
-            if (r.safeplayai_visitor_id) {
-                resolve(r.safeplayai_visitor_id);
-                return;
-            }
-            try {
-                await loadScript(getFingerprintScriptUrl());
-                const FingerprintJS = window.FingerprintJS || window.Fingerprintjs;
-                if (!FingerprintJS || typeof FingerprintJS.load !== 'function') {
-                    resolve(null);
-                    return;
-                }
-                const fp = await FingerprintJS.load();
-                const result = await fp.get();
-                const visitorId = (result && result.visitorId) ? String(result.visitorId) : null;
-                if (visitorId) {
-                    chrome.storage.local.set({ safeplayai_visitor_id: visitorId });
-                }
-                resolve(visitorId);
-            } catch (e) {
-                console.error('[Dashboard] FingerprintJS error:', e);
-                resolve(null);
-            }
-        });
-    });
+        }
+    );
+    if (userResponse.ok) {
+        const userRows = await userResponse.json().catch(() => []);
+        return Array.isArray(userRows) ? userRows : [];
+    }
+    return [];
 }
 
 // Authentication functions
@@ -591,10 +521,7 @@ function processMessages(messages) {
     gamesGrid.innerHTML = '';
     
     if (Object.keys(gameCounts).length === 0) {
-        const syncHint = window.__SAFEPLAY_WEB__ && currentUser && authToken
-            ? '<p style="font-size:12px;color:#888;margin-top:8px;">Using the Chrome extension? Open the extension Parent Dashboard once while signed in, then refresh this page to sync history.</p>'
-            : '';
-        gamesGrid.innerHTML = '<div class="empty-state">No toxic messages detected yet' + syncHint + '</div>';
+        gamesGrid.innerHTML = '<div class="empty-state">No toxic messages detected yet</div>';
     } else {
         Object.entries(gameCounts)
             .sort((a, b) => b[1] - a[1])

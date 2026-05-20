@@ -24,28 +24,6 @@ chrome.storage.local.get(['safeplayai_stats'], function(result) {
   }
 });
 
-// Ensure anonymous users have a visitor_id (FingerprintJS may not run in content script; fallback to UUID)
-function ensureAnonymousVisitorId(cb) {
-  chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id'], function(r) {
-    if (r.safeplayai_auth_token || (r.safeplayai_visitor_id && String(r.safeplayai_visitor_id).trim())) {
-      if (cb) cb(r.safeplayai_visitor_id || null);
-      return;
-    }
-    var vid = 'anon_' + crypto.randomUUID();
-    chrome.storage.local.set({ safeplayai_visitor_id: vid }, function() {
-      console.log('[SafePlayAI BG] visitor_id ensured (startup):', vid.substring(0, 16) + '...');
-      if (cb) cb(vid);
-    });
-  });
-}
-
-chrome.runtime.onStartup.addListener(function() {
-  ensureAnonymousVisitorId();
-});
-chrome.runtime.onInstalled.addListener(function() {
-  ensureAnonymousVisitorId();
-});
-
 function saveStats() {
   chrome.storage.local.set({safeplayai_stats: currentStats});
 }
@@ -152,9 +130,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'CHECK_ACCESS') {
-    chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id'], (st) => {
-      const allowed = !!(st.safeplayai_auth_token || (st.safeplayai_visitor_id && String(st.safeplayai_visitor_id).trim()));
-      sendResponse({ allowed });
+    chrome.storage.local.get(['safeplayai_auth_token'], (st) => {
+      sendResponse({ allowed: !!(st.safeplayai_auth_token && String(st.safeplayai_auth_token).trim()) });
     });
     return true;
   }
@@ -190,38 +167,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'SAVE_TOXIC_MESSAGE') {
     const msgPreview = (message.data?.message_content || message.data?.messageText || '').substring(0, 50);
     console.log('[SafePlayAI BG] SAVE_TOXIC_MESSAGE received, message:', msgPreview || '(empty)');
-    chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id', 'safeplayai_sensitivity_level'], (st) => {
+    chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_sensitivity_level'], (st) => {
       const authToken = st.safeplayai_auth_token && String(st.safeplayai_auth_token).trim() || null;
-      let visitorId = (message.data && message.data.visitor_id && String(message.data.visitor_id).trim()) || (st.safeplayai_visitor_id && String(st.safeplayai_visitor_id).trim()) || null;
-      if (!authToken && !visitorId) {
-        visitorId = 'anon_' + crypto.randomUUID();
-        chrome.storage.local.set({ safeplayai_visitor_id: visitorId }, function() {
-          console.log('[SafePlayAI BG] Generated visitor_id (FingerprintJS not set):', visitorId.substring(0, 16) + '...');
-          const level = typeof st.safeplayai_sensitivity_level === 'number' && st.safeplayai_sensitivity_level >= 1 && st.safeplayai_sensitivity_level <= 5 ? st.safeplayai_sensitivity_level : 5;
-          saveToxicMessageViaEdge(message.data, { visitorId, sensitivityLevel: level })
-            .then(result => {
-              console.log('[SafePlayAI BG] Toxic message saved via edge, id:', result?.id);
-              sendResponse({ success: true, result });
-              if (result && result.id) {
-                checkAndSendRealtimeAlert(message.data, result).catch(e =>
-                  console.error('[SafePlayAI BG] Realtime alert error:', e)
-                );
-              }
-            })
-            .catch(err => {
-              console.error('[SafePlayAI BG] ❌ Error saving via edge:', err);
-              sendResponse({ success: false, error: err.message, limit_reached: err.limit_reached });
-            });
-        });
+      if (!authToken) {
+        sendResponse({ success: false, error: 'Sign in required to save incidents.' });
         return;
       }
-      // When logged in we may have no visitor_id; edge needs one if JWT fails. Ensure we always send one.
-      if (!visitorId) {
-        visitorId = 'anon_' + crypto.randomUUID();
-        chrome.storage.local.set({ safeplayai_visitor_id: visitorId }, function() {});
-      }
       const level = typeof st.safeplayai_sensitivity_level === 'number' && st.safeplayai_sensitivity_level >= 1 && st.safeplayai_sensitivity_level <= 5 ? st.safeplayai_sensitivity_level : 5;
-      saveToxicMessageViaEdge(message.data, { visitorId, authToken: authToken || undefined, sensitivityLevel: level })
+      saveToxicMessageViaEdge(message.data, { authToken, sensitivityLevel: level })
         .then(result => {
           console.log('[SafePlayAI BG] Toxic message saved via edge, id:', result?.id);
           sendResponse({ success: true, result });
@@ -242,11 +195,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return false;
 });
 
-// Save toxic message via Edge Function (anonymous or logged-in). Edge always runs LLM categorization so detected_category is set.
+// Save toxic message via Edge Function (logged-in users only).
 async function saveToxicMessageViaEdge(data, options) {
-  const { visitorId, authToken, sensitivityLevel } = options || {};
-  if (!visitorId && !authToken) {
-    throw new Error('saveToxicMessageViaEdge: visitorId or authToken required');
+  const { authToken, sensitivityLevel } = options || {};
+  if (!authToken) {
+    throw new Error('saveToxicMessageViaEdge: authToken required');
   }
   const url = `${CONFIG.SUPABASE_URL}/functions/v1/anonymous-save-toxic-message`;
   const body = {
@@ -260,8 +213,7 @@ async function saveToxicMessageViaEdge(data, options) {
   if (data.detected_category && String(data.detected_category).trim()) {
     body.detected_category = String(data.detected_category).trim();
   }
-  if (visitorId) body.visitor_id = visitorId;
-  if (authToken) body.access_token = authToken;
+  body.access_token = authToken;
   const level = typeof sensitivityLevel === 'number' && sensitivityLevel >= 1 && sensitivityLevel <= 5 ? sensitivityLevel : 5;
   body.sensitivity_level = level;
   const response = await fetch(url, {

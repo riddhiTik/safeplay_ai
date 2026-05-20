@@ -18,8 +18,6 @@ let authToken = null;
 let hasActiveSubscription = false;
 
 const INJECT_SCRIPT_FILES = [
-    'libs/fp.umd.min.js',
-    'fingerprint-init.js',
     'toxicity-unsafe-terms.js',
     'toxicity-engine.js',
     'toxicity-algo-v2.js',
@@ -55,54 +53,6 @@ async function ensureMonitoringInjectedIntoActiveTab() {
             } catch (error) {
                 console.warn('[SentryPulseAI Popup] Could not inject monitoring scripts:', error && error.message ? error.message : error);
                 resolve(false);
-            }
-        });
-    });
-}
-
-// FingerprintJS visitor_id for anonymous users (no login) - load from extension lib (CSP-safe)
-function getFingerprintScriptUrl() {
-    return chrome.runtime.getURL('libs/fp.umd.min.js');
-}
-
-function loadScript(src) {
-    return new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = src;
-        s.onload = () => resolve();
-        s.onerror = () => reject(new Error('Failed to load ' + src));
-        (document.head || document.documentElement).appendChild(s);
-    });
-}
-
-async function ensureVisitorId() {
-    return new Promise((resolve) => {
-        chrome.storage.local.get(['safeplayai_visitor_id', 'safeplayai_auth_token'], async (r) => {
-            if (r.safeplayai_auth_token) {
-                resolve(r.safeplayai_visitor_id || null);
-                return;
-            }
-            if (r.safeplayai_visitor_id) {
-                resolve(r.safeplayai_visitor_id);
-                return;
-            }
-            try {
-                await loadScript(getFingerprintScriptUrl());
-                const FingerprintJS = window.FingerprintJS || window.Fingerprintjs;
-                if (!FingerprintJS || typeof FingerprintJS.load !== 'function') {
-                    resolve(null);
-                    return;
-                }
-                const fp = await FingerprintJS.load();
-                const result = await fp.get();
-                const visitorId = (result && result.visitorId) ? String(result.visitorId) : null;
-                if (visitorId) {
-                    chrome.storage.local.set({ safeplayai_visitor_id: visitorId });
-                }
-                resolve(visitorId);
-            } catch (e) {
-                console.error('[SentryPulseAI Popup] FingerprintJS error:', e);
-                resolve(null);
             }
         });
     });
@@ -170,8 +120,14 @@ function openSupport() {
     chrome.tabs.create({ url: chrome.runtime.getURL('support.html') });
 }
 
-// Fetch user-specific or anonymous stats from Supabase
+// Fetch user-specific stats from Supabase (requires login)
 async function fetchUserStats() {
+    if (!currentUser || !authToken) {
+        currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
+        updateDisplay();
+        savePopupCache();
+        return;
+    }
     if (currentUser && authToken) {
         try {
             const todayStart = new Date();
@@ -206,42 +162,15 @@ async function fetchUserStats() {
             updateDisplay();
         }
         savePopupCache();
-        return;
     }
-    const visitorId = await ensureVisitorId();
-    if (!visitorId) {
-        currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
-        updateDisplay();
-        savePopupCache();
-        return;
-    }
-    try {
-        const res = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
-            method: 'POST',
-            headers: { 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY, 'apikey': SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ visitor_id: visitorId })
-        });
-        const json = await res.json().catch(() => ({}));
-        const list = (json.data && Array.isArray(json.data)) ? json.data : [];
-        const now = new Date();
-        const todayLocal = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-        const todayMessages = list.filter(m => {
-          const d = new Date(m.created_at);
-          const md = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-          return md === todayLocal;
-        });
-        currentStats = { incidentsToday: todayMessages.length, pagesScanned: list.length, isGamePage: true };
-        updateDisplay();
-    } catch (error) {
-        console.error('[SentryPulseAI Popup] Error fetching anonymous stats:', error);
-        currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
-        updateDisplay();
-    }
-    savePopupCache();
 }
 
-// Fetch toxic messages by game (user when logged in, anonymous by visitor_id)
+// Fetch toxic messages by game (logged-in users only)
 async function fetchToxicMessagesByGame() {
+    if (!currentUser || !authToken) {
+        updateToxicMessagesDisplay({});
+        return;
+    }
     if (currentUser && authToken) {
         const userId = currentUser.id;
         try {
@@ -270,29 +199,6 @@ async function fetchToxicMessagesByGame() {
         } catch (error) {
             updateToxicMessagesDisplay({});
         }
-        return;
-    }
-    const visitorId = await ensureVisitorId();
-    if (!visitorId) {
-        updateToxicMessagesDisplay({});
-        return;
-    }
-    try {
-        const res = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
-            method: 'POST',
-            headers: { 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY, 'apikey': SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ visitor_id: visitorId })
-        });
-        const json = await res.json().catch(() => ({}));
-        const list = (json.data && Array.isArray(json.data)) ? json.data : [];
-        const gameCounts = {};
-        list.forEach(msg => {
-            const game = msg.game_name || 'Unknown';
-            gameCounts[game] = (gameCounts[game] || 0) + 1;
-        });
-        updateToxicMessagesDisplay(gameCounts);
-    } catch (error) {
-        updateToxicMessagesDisplay({});
     }
 }
 
@@ -904,9 +810,6 @@ document.addEventListener('DOMContentLoaded', async function() {
     updateStripeTestSection();
     savePopupCache();
 
-    if (!currentUser || !authToken) {
-        await ensureVisitorId();
-    }
     requestStats();
     fetchUserStats().then(savePopupCache);
     fetchToxicMessagesByGame();

@@ -33,104 +33,38 @@ let lastMessages = [];
 let userPlan = null;
 let isAdmin = false;
 
-function getFingerprintScriptUrl() {
-    return chrome.runtime.getURL('libs/fp.umd.min.js');
-}
-
-function loadScript(src) {
-    return new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = src;
-        s.onload = () => resolve();
-        s.onerror = () => reject(new Error('Failed to load ' + src));
-        (document.head || document.documentElement).appendChild(s);
-    });
-}
-
 async function fetchToxicMessagesForDashboard() {
-    if (currentUser && authToken) {
-        const visitorId = await ensureVisitorId();
-        const edgeRes = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
-            method: 'POST',
-            headers: {
-                'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
-                'apikey': SUPABASE_ANON_KEY,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                access_token: authToken,
-                visitor_id: visitorId || undefined
-            })
-        });
-        if (edgeRes.ok) {
-            const edgeJson = await edgeRes.json().catch(() => ({}));
-            if (edgeJson.data && Array.isArray(edgeJson.data)) {
-                return edgeJson.data;
-            }
-        }
-        const userId = currentUser.id;
-        const userResponse = await fetch(
-            `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${userId}&order=created_at.desc`,
-            {
-                headers: {
-                    'apikey': SUPABASE_ANON_KEY,
-                    'Authorization': `Bearer ${authToken}`,
-                    'Content-Type': 'application/json'
-                }
-            }
-        );
-        if (userResponse.ok) {
-            const userRows = await userResponse.json().catch(() => []);
-            return Array.isArray(userRows) ? userRows : [];
-        }
-        return [];
-    }
-    const visitorId = await ensureVisitorId();
-    if (!visitorId) return [];
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
+    if (!currentUser || !authToken) return [];
+    const edgeRes = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
         method: 'POST',
         headers: {
             'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
             'apikey': SUPABASE_ANON_KEY,
             'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ visitor_id: visitorId })
+        body: JSON.stringify({ access_token: authToken })
     });
-    const json = await res.json().catch(() => ({}));
-    return (json.data && Array.isArray(json.data)) ? json.data : [];
-}
-
-async function ensureVisitorId() {
-    return new Promise((resolve) => {
-        chrome.storage.local.get(['safeplayai_visitor_id', 'safeplayai_auth_token'], async (r) => {
-            if (r.safeplayai_auth_token) {
-                resolve(r.safeplayai_visitor_id || null);
-                return;
+    if (edgeRes.ok) {
+        const edgeJson = await edgeRes.json().catch(() => ({}));
+        if (edgeJson.data && Array.isArray(edgeJson.data)) {
+            return edgeJson.data;
+        }
+    }
+    const userResponse = await fetch(
+        `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${currentUser.id}&order=created_at.desc`,
+        {
+            headers: {
+                'apikey': SUPABASE_ANON_KEY,
+                'Authorization': `Bearer ${authToken}`,
+                'Content-Type': 'application/json'
             }
-            if (r.safeplayai_visitor_id) {
-                resolve(r.safeplayai_visitor_id);
-                return;
-            }
-            try {
-                await loadScript(getFingerprintScriptUrl());
-                const FingerprintJS = window.FingerprintJS || window.Fingerprintjs;
-                if (!FingerprintJS || typeof FingerprintJS.load !== 'function') {
-                    resolve(null);
-                    return;
-                }
-                const fp = await FingerprintJS.load();
-                const result = await fp.get();
-                const visitorId = (result && result.visitorId) ? String(result.visitorId) : null;
-                if (visitorId) {
-                    chrome.storage.local.set({ safeplayai_visitor_id: visitorId });
-                }
-                resolve(visitorId);
-            } catch (e) {
-                console.error('[Dashboard] FingerprintJS error:', e);
-                resolve(null);
-            }
-        });
-    });
+        }
+    );
+    if (userResponse.ok) {
+        const userRows = await userResponse.json().catch(() => []);
+        return Array.isArray(userRows) ? userRows : [];
+    }
+    return [];
 }
 
 // Authentication functions
@@ -508,8 +442,8 @@ function updateAuthUI() {
     const userEmailEl = document.getElementById('user-email');
     const logoutBtn = document.getElementById('logout-btn');
 
-    dashboardContent.classList.add('active');
     if (currentUser && authToken) {
+        dashboardContent.classList.add('active');
         fetchUserPlan().then(function () {
             updatePlanBannerAndFeatures();
             loadDashboard();
@@ -522,24 +456,18 @@ function updateAuthUI() {
                 adminLink.target = '_blank';
             }
         });
-    } else {
-        loadDashboard();
-    }
-
-    if (currentUser && authToken) {
         authContainer.style.display = 'none';
         if (userEmailEl) userEmailEl.textContent = currentUser.email || 'User';
         if (logoutBtn) {
+            logoutBtn.style.display = '';
             logoutBtn.textContent = 'Logout';
             logoutBtn.onclick = () => signOut();
         }
     } else {
-        authContainer.style.display = 'none';
-        if (userEmailEl) userEmailEl.textContent = 'This device (anonymous)';
-        if (logoutBtn) {
-            logoutBtn.textContent = 'Sign in';
-            logoutBtn.onclick = () => { authContainer.style.display = 'block'; };
-        }
+        dashboardContent.classList.remove('active');
+        authContainer.style.display = 'block';
+        if (userEmailEl) userEmailEl.textContent = '';
+        if (logoutBtn) logoutBtn.style.display = 'none';
     }
 }
 

@@ -61,7 +61,6 @@
 
   toxLog("BOOT", "monitoring_active", { host: typeof location !== "undefined" ? location.hostname : "" });
 
-  // visitor_id is set by fingerprint-init.js (manifest-injected at document_start). No fetch/eval here.
 
   // ============================================================================
   // STATE
@@ -1328,25 +1327,13 @@ ${exampleLines}`;
     }
   }
 
-  // Send SAVE_TOXIC_MESSAGE to background; for anonymous users include visitor_id (wait/retry so FingerprintJS has time to set it).
-  function sendSaveToxicMessage(payload, retriesLeft) {
-    retriesLeft = typeof retriesLeft === 'number' ? retriesLeft : 8;
-    chrome.storage.local.get(['safeplayai_auth_token', 'safeplayai_visitor_id'], function (r) {
-      var vid = (r.safeplayai_visitor_id && String(r.safeplayai_visitor_id).trim()) || null;
-      if (r.safeplayai_auth_token) {
-        chrome.runtime.sendMessage({ type: 'SAVE_TOXIC_MESSAGE', data: payload }).catch(function () {});
+  // Save incidents only when the parent is signed in.
+  function sendSaveToxicMessage(payload) {
+    chrome.storage.local.get(['safeplayai_auth_token'], function (r) {
+      if (!r.safeplayai_auth_token || !String(r.safeplayai_auth_token).trim()) {
         return;
       }
-      if (vid) {
-        payload.visitor_id = vid;
-        chrome.runtime.sendMessage({ type: 'SAVE_TOXIC_MESSAGE', data: payload }).catch(function () {});
-        return;
-      }
-      if (retriesLeft > 0) {
-        setTimeout(function () { sendSaveToxicMessage(payload, retriesLeft - 1); }, 600);
-      } else {
-        chrome.runtime.sendMessage({ type: 'SAVE_TOXIC_MESSAGE', data: payload }).catch(function () {});
-      }
+      chrome.runtime.sendMessage({ type: 'SAVE_TOXIC_MESSAGE', data: payload }).catch(function () {});
     });
   }
 
