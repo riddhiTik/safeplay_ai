@@ -51,6 +51,16 @@ serve(async (req) => {
 
     if (userId) {
       const visitorIdValid = visitorId && visitorId.length <= VISITOR_ID_MAX_LEN && VISITOR_ID_VALID.test(visitorId)
+      if (visitorIdValid) {
+        const { error: linkErr } = await supabase
+          .from('toxic_messages')
+          .update({ user_id: userId })
+          .eq('visitor_id', visitorId)
+          .is('user_id', null)
+        if (linkErr) {
+          console.error('anonymous-get-toxic-messages link visitor error:', linkErr)
+        }
+      }
       const { data: dataUser, error: errUser } = await supabase
         .from('toxic_messages')
         .select('*')

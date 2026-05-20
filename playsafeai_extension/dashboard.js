@@ -47,6 +47,59 @@ function loadScript(src) {
     });
 }
 
+async function fetchToxicMessagesForDashboard() {
+    if (currentUser && authToken) {
+        const visitorId = await ensureVisitorId();
+        const edgeRes = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
+            method: 'POST',
+            headers: {
+                'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+                'apikey': SUPABASE_ANON_KEY,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                access_token: authToken,
+                visitor_id: visitorId || undefined
+            })
+        });
+        if (edgeRes.ok) {
+            const edgeJson = await edgeRes.json().catch(() => ({}));
+            if (edgeJson.data && Array.isArray(edgeJson.data)) {
+                return edgeJson.data;
+            }
+        }
+        const userId = currentUser.id;
+        const userResponse = await fetch(
+            `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${userId}&order=created_at.desc`,
+            {
+                headers: {
+                    'apikey': SUPABASE_ANON_KEY,
+                    'Authorization': `Bearer ${authToken}`,
+                    'Content-Type': 'application/json'
+                }
+            }
+        );
+        if (userResponse.ok) {
+            const userRows = await userResponse.json().catch(() => []);
+            return Array.isArray(userRows) ? userRows : [];
+        }
+        return [];
+    }
+    const visitorId = await ensureVisitorId();
+    if (!visitorId) return [];
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
+        method: 'POST',
+        headers: {
+            'Authorization': 'Bearer ' + SUPABASE_ANON_KEY,
+            'apikey': SUPABASE_ANON_KEY,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ visitor_id: visitorId })
+    });
+    const json = await res.json().catch(() => ({}));
+    return (json.data && Array.isArray(json.data)) ? json.data : [];
+}
+
 async function ensureVisitorId() {
     return new Promise((resolve) => {
         chrome.storage.local.get(['safeplayai_visitor_id', 'safeplayai_auth_token'], async (r) => {
@@ -491,70 +544,12 @@ function updateAuthUI() {
 }
 
 async function loadDashboard() {
-    if (currentUser && authToken) {
-        try {
-            const userId = currentUser.id;
-            const userResponse = await fetch(
-                `${SUPABASE_URL}/rest/v1/toxic_messages?user_id=eq.${userId}&order=created_at.desc`,
-                {
-                    headers: {
-                        'apikey': SUPABASE_ANON_KEY,
-                        'Authorization': `Bearer ${authToken}`,
-                        'Content-Type': 'application/json'
-                    }
-                }
-            );
-            let messages = [];
-            if (userResponse.ok) {
-                const userRows = await userResponse.json().catch(() => []);
-                messages = Array.isArray(userRows) ? userRows : [];
-            }
-            const visitorId = await ensureVisitorId();
-            if (visitorId) {
-                const edgeRes = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
-                    method: 'POST',
-                    headers: { 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY, 'apikey': SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ visitor_id: visitorId })
-                });
-                if (edgeRes.ok) {
-                    const edgeJson = await edgeRes.json().catch(() => ({}));
-                    const visitorRows = (edgeJson.data && Array.isArray(edgeJson.data)) ? edgeJson.data : [];
-                    const seen = new Set(messages.map(function(m) { return m.id; }));
-                    visitorRows.forEach(function(r) {
-                        if (!seen.has(r.id)) { seen.add(r.id); messages.push(r); }
-                    });
-                    messages.sort(function(a, b) {
-                        return new Date(b.created_at || 0) - new Date(a.created_at || 0);
-                    });
-                }
-            }
-            lastMessages = messages;
-            return processMessages(lastMessages);
-        } catch (error) {
-            console.error('Error loading dashboard:', error);
-            document.getElementById('games-grid').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
-            document.getElementById('messages-list').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
-        }
-        return;
-    }
-    const visitorId = await ensureVisitorId();
-    if (!visitorId) {
-        document.getElementById('games-grid').innerHTML = '<div class="empty-state">No toxic messages detected yet</div>';
-        document.getElementById('messages-list').innerHTML = '<div class="empty-state">No toxic messages detected yet</div>';
-        return;
-    }
     try {
-        const res = await fetch(`${SUPABASE_URL}/functions/v1/anonymous-get-toxic-messages`, {
-            method: 'POST',
-            headers: { 'Authorization': 'Bearer ' + SUPABASE_ANON_KEY, 'apikey': SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ visitor_id: visitorId })
-        });
-        const json = await res.json().catch(() => ({}));
-        const messages = (json.data && Array.isArray(json.data)) ? json.data : [];
+        const messages = await fetchToxicMessagesForDashboard();
         lastMessages = messages;
         processMessages(lastMessages);
     } catch (error) {
-        console.error('Error loading anonymous dashboard:', error);
+        console.error('Error loading dashboard:', error);
         document.getElementById('games-grid').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
         document.getElementById('messages-list').innerHTML = '<div class="empty-state">Error loading data. Please try again.</div>';
     }
