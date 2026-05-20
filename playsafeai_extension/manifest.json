@@ -1,8 +1,8 @@
 {
     "manifest_version": 3,
-    "name": "SentryPlus AI - Child Safety Monitor",
+    "name": "SentryPulse AI - Child Safety Monitor",
     "version": "2.0.1",
-    "description": "SentryPlus AI detects toxic content on web pages and flags activity in the extension dashboard.",
+    "description": "SentryPulse AI detects toxic content on web pages and flags activity in the extension dashboard.",
     "permissions": [
         "notifications",
         "storage",

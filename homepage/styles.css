@@ -53,6 +53,14 @@ body {
   opacity: 0.92;
 }
 
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
 .brand-dot {
   width: 10px;
   height: 10px;
@@ -157,6 +165,12 @@ h3 {
 .card p {
   color: var(--muted);
   margin: 0;
+}
+
+.steps a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .steps {

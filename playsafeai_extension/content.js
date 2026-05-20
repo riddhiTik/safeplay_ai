@@ -1,5 +1,5 @@
-// SentryPlus AI Extension - Universal Real-time Chat Monitor for Online Games
-console.log('[SentryPlusAI] Universal chat monitor loaded');
+// SentryPulse AI Extension - Universal Real-time Chat Monitor for Online Games
+console.log('[SentryPulseAI] Universal chat monitor loaded');
 
 let incidentsToday = 0;
 let pagesScanned = 0;

@@ -1,4 +1,4 @@
-// SentryPlus AI Dashboard JavaScript
+// SentryPulse AI Dashboard JavaScript
 const SUPABASE_URL = CONFIG.SUPABASE_URL;
 const SUPABASE_ANON_KEY = CONFIG.SUPABASE_ANON_KEY;
 

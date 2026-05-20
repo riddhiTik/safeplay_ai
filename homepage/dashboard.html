@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SentryPulse AI - Parent Dashboard</title>
+    <link rel="icon" type="image/png" sizes="128x128" href="icon128.png">
+    <link rel="apple-touch-icon" href="icon128.png">
+    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="theme.css">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #333;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            padding: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+        }
+        
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding-bottom: 20px;
+            border-bottom: 2px solid #667eea;
+        }
+        
+        .header h1 {
+            color: #667eea;
+            font-size: 32px;
+            margin-bottom: 10px;
+        }
+        
+        .header p {
+            color: #666;
+            font-size: 14px;
+        }
+        
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+        
+        .stat-card {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        
+        .stat-number {
+            font-size: 36px;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+        
+        .stat-label {
+            font-size: 14px;
+            opacity: 0.9;
+        }
+        
+        .section {
+            margin-bottom: 30px;
+        }
+        
+        .section-title {
+            font-size: 20px;
+            color: #667eea;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        
+        .games-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 30px;
+        }
+        
+        .game-card {
+            background: #f5f5f5;
+            padding: 15px;
+            border-radius: 8px;
+            border-left: 4px solid #f44336;
+        }
+        
+        .game-name {
+            font-weight: bold;
+            color: #333;
+            margin-bottom: 5px;
+        }
+        
+        .game-count {
+            font-size: 24px;
+            color: #f44336;
+            font-weight: bold;
+        }
+        
+        .messages-list {
+            max-height: 600px;
+            overflow-y: auto;
+            overflow-x: auto;
+        }
+        
+        .messages-table {
+            width: 100%;
+            table-layout: fixed;
+            border-collapse: collapse;
+            background: white;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        
+        .messages-table thead {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            position: sticky;
+            top: 0;
+            z-index: 10;
+        }
+        
+        .messages-table th {
+            padding: 12px 10px;
+            text-align: left;
+            font-weight: 600;
+            font-size: 13px;
+            white-space: nowrap;
+        }
+        
+        .messages-table th:nth-child(1) { width: 10%; }
+        .messages-table th:nth-child(2) { width: 9%; }
+        .messages-table th:nth-child(3) { width: 22%; }
+        .messages-table th:nth-child(4) { width: 8%; }
+        .messages-table th:nth-child(5) { width: 10%; }
+        .messages-table th:nth-child(6) { width: 8%; }
+        .messages-table th:nth-child(7) { width: 13%; }
+        .messages-table th:nth-child(8) { width: 12%; }
+        
+        .messages-table td {
+            padding: 10px;
+            border-bottom: 1px solid #e0e0e0;
+            font-size: 13px;
+            vertical-align: top;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            min-width: 0;
+        }
+        
+        .messages-table tbody tr {
+            transition: background-color 0.2s;
+        }
+        
+        .messages-table tbody tr:hover {
+            background-color: #f5f5f5;
+        }
+        
+        .messages-table tbody tr:last-child td {
+            border-bottom: none;
+        }
+        
+        .table-game {
+            font-weight: 600;
+            color: #667eea;
+        }
+        
+        .table-message {
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            line-height: 1.4;
+        }
+        
+        .table-time {
+            color: #999;
+            font-size: 12px;
+            white-space: nowrap;
+        }
+        
+        .table-url {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+        }
+        
+        .table-url a {
+            color: #667eea;
+            text-decoration: none;
+        }
+        
+        .table-url a:hover {
+            text-decoration: underline;
+        }
+        
+        .table-username {
+            color: #666;
+            white-space: normal;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            word-break: break-word;
+        }
+        
+        .table-game {
+            white-space: normal;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            word-break: break-word;
+        }
+        
+        .messages-table td:nth-child(5),
+        .messages-table td:nth-child(6) {
+            white-space: normal;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            word-break: break-word;
+        }
+        
+        .table-detected {
+            display: inline-block;
+        }
+        
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: bold;
+            background: #f44336;
+            color: white;
+        }
+        
+        .category-badge {
+            font-size: 10px;
+            padding: 2px 6px;
+        }
+        .category-badge.cat-sexual { background: #c62828; color: #fff; }
+        .category-badge.cat-suicidal { background: #ad1457; color: #fff; }
+        .category-badge.cat-drugs { background: #6a1b9a; color: #fff; }
+        .category-badge.cat-predator { background: #d84315; color: #fff; }
+        .category-badge.cat-porn { background: #bf360c; color: #fff; }
+        .category-badge.cat-violence { background: #e65100; color: #fff; }
+        .category-badge.cat-hate { background: #b71c1c; color: #fff; }
+        .category-badge.cat-other { background: #757575; color: #fff; }
+        .category-badge.cat-uncategorized { background: #9e9e9e; color: #fff; }
+        
+        .table-send-mail { white-space: nowrap; }
+        .send-mail-btn {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        .send-mail-btn:hover:not(:disabled) { background: #5568d3; }
+        .send-mail-btn:disabled { opacity: 0.8; cursor: default; }
+        .send-mail-btn.send-mail-sent { background: #4CAF50; }
+        .send-mail-btn.send-mail-error { background: #f44336; }
+        
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #666;
+        }
+        
+        .refresh-btn {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 14px;
+            margin-bottom: 20px;
+            transition: background 0.3s;
+        }
+        
+        .refresh-btn:hover {
+            background: #5568d3;
+        }
+        
+        .empty-state {
+            text-align: center;
+            padding: 40px;
+            color: #999;
+        }
+        .auth-container {
+            text-align: center;
+            padding: 40px;
+        }
+        .auth-form {
+            max-width: 400px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        .auth-input {
+            width: 100%;
+            padding: 12px;
+            margin: 10px 0;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 14px;
+            box-sizing: border-box;
+        }
+        .auth-error {
+            color: #f44336;
+            font-size: 12px;
+            margin: 5px 0;
+            min-height: 16px;
+        }
+        .auth-success {
+            color: #4CAF50;
+            font-size: 12px;
+            margin: 5px 0;
+            min-height: 16px;
+        }
+        .user-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #667eea;
+        }
+        .user-info {
+            color: #666;
+            font-size: 14px;
+        }
+        .logout-btn {
+            background: #f44336;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        .logout-btn:hover {
+            background: #d32f2f;
+        }
+        .dashboard-content {
+            display: none;
+        }
+        .dashboard-content.active {
+            display: block;
+        }
+        .highly-toxic-section {
+            background: linear-gradient(135deg, #ffebee 0%, #ffcdd2 100%);
+            border: 2px solid #c62828;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 30px;
+        }
+        .highly-toxic-title {
+            color: #b71c1c !important;
+            font-size: 22px;
+        }
+        body {
+            background: radial-gradient(circle at 20% 10%, #1b2d63, var(--bg) 45%);
+            color: var(--text);
+        }
+        .container {
+            background: rgba(18, 28, 56, 0.92);
+            border: 1px solid var(--border);
+        }
+        .header h1,
+        .section-title,
+        .table-game {
+            color: var(--primary) !important;
+        }
+        .game-count {
+            color: var(--danger);
+        }
+        .games-grid {
+            gap: 14px;
+        }
+        .game-card {
+            background: linear-gradient(160deg, rgba(20, 32, 66, 0.95), rgba(14, 24, 51, 0.95)) !important;
+            border: 1px solid rgba(92, 200, 255, 0.2) !important;
+            border-left: 3px solid rgba(92, 200, 255, 0.55) !important;
+            border-radius: 12px;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+        }
+        .game-name {
+            color: #cfe7ff !important;
+            font-size: 13px;
+            font-weight: 600;
+            letter-spacing: 0.01em;
+        }
+        .game-count {
+            color: #ff6f6a !important;
+            font-size: 30px;
+            line-height: 1.1;
+            font-weight: 800;
+        }
+        .category-filter label {
+            color: #c9dcff !important;
+            font-weight: 600;
+        }
+        #category-filter-select {
+            background: rgba(13, 25, 54, 0.95) !important;
+            color: #e4efff !important;
+            border: 1px solid rgba(92, 200, 255, 0.26) !important;
+        }
+        .highly-toxic-section {
+            background: rgba(164, 35, 35, 0.12) !important;
+            border-color: #9d2f2f !important;
+        }
+        .messages-list {
+            max-height: 620px;
+            overflow: auto;
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            border-radius: 12px;
+            background: rgba(5, 12, 28, 0.5);
+            scrollbar-width: thin;
+        }
+        .messages-table {
+            width: 100%;
+            table-layout: fixed;
+            border-collapse: separate;
+            border-spacing: 0;
+            background: transparent;
+            box-shadow: none;
+            min-width: 920px;
+        }
+        .messages-table thead {
+            background: linear-gradient(145deg, #162754, #0f1b3d) !important;
+            color: var(--text);
+        }
+        .messages-table th {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            font-size: 12px;
+            letter-spacing: 0.02em;
+            text-transform: uppercase;
+            color: #cfe2ff;
+            border-bottom: 1px solid var(--border);
+            padding: 12px 12px;
+            backdrop-filter: blur(2px);
+        }
+        .messages-table td {
+            padding: 12px 12px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            font-size: 13px;
+            color: #dce8ff;
+            line-height: 1.45;
+        }
+        .messages-table tbody tr {
+            transition: background-color 0.15s ease;
+        }
+        .messages-table tbody tr:nth-child(even) {
+            background: rgba(255, 255, 255, 0.02);
+        }
+        .messages-table tbody tr:hover {
+            background: rgba(92, 200, 255, 0.08) !important;
+        }
+        .table-time {
+            color: #adc1ea;
+            font-size: 12px;
+            font-weight: 500;
+            white-space: nowrap;
+        }
+        .table-game {
+            color: #63ceff !important;
+            font-weight: 700;
+        }
+        .table-message {
+            color: #f1f5ff;
+        }
+        .table-username {
+            color: #c7d5f5;
+        }
+        .table-url a {
+            color: #83d5ff;
+            text-decoration: none;
+            word-break: break-all;
+        }
+        .table-url a:hover {
+            color: #a9e3ff;
+            text-decoration: underline;
+        }
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            border-radius: 999px;
+            padding: 4px 9px;
+            font-size: 10px;
+            font-weight: 700;
+            line-height: 1;
+            border: 1px solid transparent;
+        }
+        .table-detected {
+            background: rgba(244, 67, 54, 0.18);
+            color: #ff9f98;
+            border-color: rgba(244, 67, 54, 0.45);
+        }
+        .category-badge {
+            font-size: 10px;
+            padding: 4px 8px;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+        }
+        .table-send-mail {
+            white-space: nowrap;
+        }
+        .send-mail-btn {
+            border-radius: 8px;
+            padding: 7px 12px;
+            font-weight: 600;
+            border: 1px solid var(--border);
+            background: rgba(92, 200, 255, 0.15);
+            color: #d9f2ff;
+        }
+        .send-mail-btn:hover:not(:disabled) {
+            background: rgba(92, 200, 255, 0.3);
+        }
+        @media (max-width: 900px) {
+            .messages-list {
+                max-height: 480px;
+            }
+            .messages-table {
+                min-width: 860px;
+            }
+        }
+    </style>
+</head>
+<body>
+<nav class="site-nav container" style="width:min(1100px,92%);margin:0 auto;padding:16px 0;display:flex;justify-content:space-between;align-items:center;">
+        <a href="index.html" class="brand brand-link" style="text-decoration:none;color:var(--text);display:flex;gap:10px;align-items:center;font-weight:700;">
+            <img src="icon128.png" alt="" class="brand-logo" width="28" height="28">
+            <span>SentryPlus AI</span>
+        </a>
+        <a href="index.html" class="btn btn-secondary">Home</a>
+    </nav>
+    
+    <div class="container">
+        <div id="auth-container" class="auth-container">
+            <div class="auth-form" id="login-form" style="display:block;">
+                <h2 style="color: #667eea; margin-bottom: 20px;">Login to Parent Dashboard</h2>
+                <input type="email" id="login-email" class="auth-input" placeholder="Email" />
+                <input type="password" id="login-password" class="auth-input" placeholder="Password" />
+                <button class="refresh-btn" id="login-btn" style="width: 100%;">Login</button>
+                <p style="margin: 10px 0; font-size: 12px; color: #666;">or</p>
+                <button class="refresh-btn" id="google-login-btn" style="width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;">
+                    <svg width="18" height="18" viewBox="0 0 18 18"><path fill="#4285F4" d="M16.51 8H8.98v3h4.3c-.18 1-.74 1.48-1.6 2.04v2.01h2.6a7.2 7.2 0 0 0 2.38-5.55c0-.57-.05-.66-.15-1.18z"/><path fill="#34A853" d="M8.98 17c2.16 0 3.97-.72 5.3-1.94l-2.6-2a4.4 4.4 0 0 1-2.7.9 4.5 4.5 0 0 1-4.2-3.1H1.83v2.07A7.5 7.5 0 0 0 8.98 17z"/><path fill="#FBBC05" d="M4.38 10.86a4.5 4.5 0 0 1 0-2.86V5.93H1.83a7.5 7.5 0 0 0 0 6.74l2.55-1.81z"/><path fill="#EA4335" d="M8.98 3.58c1.32 0 2.5.45 3.43 1.35l2.58-2.58C12.95.93 11.14 0 8.98 0A7.5 7.5 0 0 0 1.83 5.93l2.55 2.07a4.5 4.5 0 0 1 4.2-2.95z"/></svg>
+                    Sign in with Google
+                </button>
+                <p id="google-redirect-note" style="margin-top: 8px; font-size: 10px; color: #888; word-break: break-all;"></p>
+                <p id="google-site-url-note" style="margin-top: 4px; font-size: 10px; color: #888; word-break: break-all;"></p>
+                <div class="auth-error" id="login-error"></div>
+                <div class="auth-success" id="login-success"></div>
+                <p style="margin-top: 15px; font-size: 12px; color: #666;">
+                    <a href="#" id="show-forgot-password" style="color: #667eea;">Forgot password?</a>
+                    &nbsp;|&nbsp;
+                    Don't have an account? <a href="#" id="show-signup" style="color: #667eea;">Sign up</a>
+                </p>
+            </div>
+            <div class="auth-form" id="forgot-form" style="display: none;">
+                <h2 style="color: #667eea; margin-bottom: 20px;">Reset password</h2>
+                <p style="font-size: 12px; color: #666; margin-bottom: 15px;">Enter your email and we'll send a link to reset your password.</p>
+                <input type="email" id="forgot-email" class="auth-input" placeholder="Email" />
+                <button class="refresh-btn" id="forgot-submit-btn" style="width: 100%;">Send reset link</button>
+                <div class="auth-error" id="forgot-error"></div>
+                <div class="auth-success" id="forgot-success"></div>
+                <p style="margin-top: 15px; font-size: 12px; color: #666;">
+                    <a href="#" id="show-login-from-forgot" style="color: #667eea;">Back to login</a>
+                </p>
+            </div>
+            <div class="auth-form" id="signup-form" style="display: none;">
+                <h2 style="color: #667eea; margin-bottom: 20px;">Create Parent Account</h2>
+                <input type="email" id="signup-email" class="auth-input" placeholder="Email" />
+                <input type="password" id="signup-password" class="auth-input" placeholder="Password (min 6 characters)" />
+                <button class="refresh-btn" id="signup-btn" style="width: 100%;">Sign Up</button>
+                <div class="auth-error" id="signup-error"></div>
+                <div class="auth-success" id="signup-success"></div>
+                <p style="margin-top: 15px; font-size: 12px; color: #666;">
+                    Already have an account? <a href="#" id="show-login" style="color: #667eea;">Login</a>
+                </p>
+            </div>
+        </div>
+        
+        <div id="dashboard-content" class="dashboard-content">
+        <div class="header">
+            <div class="user-header">
+                <div>
+                    <h1 style="margin: 0; color: #667eea; font-size: 32px;">🛡️ SentryPulse AI Parent Dashboard</h1>
+                    <p style="margin: 5px 0 0 0; color: #666; font-size: 14px;">Monitor your child's online safety in real-time</p>
+                </div>
+                <div>
+                    <div class="user-info">Logged in as: <strong id="user-email"></strong></div>
+                    <a href="#" id="admin-dashboard-link" class="refresh-btn" style="display: none; margin-right: 8px; text-decoration: none; line-height: 1;">Admin Dashboard</a>
+                    <a href="support.html" class="refresh-btn" style="margin-right: 8px; text-decoration: none; line-height: 1;">Support</a>
+                    <button class="logout-btn" id="logout-btn">Logout</button>
+                </div>
+            </div>
+        </div>
+        
+        <button class="refresh-btn" onclick="loadDashboard()">🔄 Refresh Data</button>
+
+        <div id="plan-banner" class="plan-banner" style="display: none; margin-bottom: 20px; padding: 12px; background: #fff3e0; border-radius: 8px; border-left: 4px solid #ff9800;"></div>
+
+        <div class="section sensitivity-section">
+            <h2 class="section-title">Capture sensitivity</h2>
+            <p style="font-size: 13px; color: #666; margin-bottom: 12px;">Choose how much toxic content to capture. Lower = only the most serious categories; higher = capture everything.</p>
+            <div class="sensitivity-control">
+                <label for="sensitivity-level-select" style="margin-right: 10px; font-size: 14px;">Level:</label>
+                <select id="sensitivity-level-select" class="auth-input" style="max-width: 320px; display: inline-block; padding: 8px 12px;">
+                    <option value="5">5 – Capture everything (all categories)</option>
+                    <option value="4">4 – Leave sexual slang out (no Sexual content, Porn)</option>
+                    <option value="3">3 – Only severe: Suicidal, Drugs, Predator, Violence</option>
+                    <option value="2">2 – Only critical: Suicidal, Watch for Predator</option>
+                    <option value="1">1 – Only imminent danger: Watch for Predator</option>
+                </select>
+            </div>
+            <p id="sensitivity-detail" style="font-size: 12px; color: #888; margin-top: 10px;"></p>
+        </div>
+        
+        <div class="stats-grid" id="stats-grid">
+            <div class="stat-card">
+                <div class="stat-number" id="total-incidents">0</div>
+                <div class="stat-label">Total Incidents</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-number" id="games-count">0</div>
+                <div class="stat-label">Games Monitored</div>
+            </div>
+        </div>
+
+        <div id="highly-toxic-section" class="section highly-toxic-section">
+            <h2 class="section-title highly-toxic-title">High priority – real-time alerts</h2>
+            <p style="font-size: 13px; color: #666; margin-bottom: 12px;">Messages that triggered an email alert (self-harm, grooming, severe threats). Don’t miss these.</p>
+            <div id="highly-toxic-list" class="messages-list"></div>
+        </div>
+        
+        <div class="section">
+            <h2 class="section-title">Toxic Messages by Game</h2>
+            <div class="games-grid" id="games-grid">
+                <div class="loading">Loading...</div>
+            </div>
+        </div>
+        
+        <div class="section">
+            <h2 class="section-title">By Category</h2>
+            <p style="font-size: 13px; color: #666; margin-bottom: 12px;">LLM-assigned categories for child safety.</p>
+            <div class="category-filter" style="margin-bottom: 15px;">
+                <label for="category-filter-select" style="margin-right: 8px; font-size: 13px;">Filter:</label>
+                <select id="category-filter-select" class="auth-input" style="max-width: 220px; display: inline-block; padding: 8px 12px;">
+                    <option value="">All categories</option>
+                </select>
+            </div>
+            <div class="games-grid" id="category-grid">
+                <div class="loading">Loading...</div>
+            </div>
+        </div>
+        
+        <div class="section">
+            <h2 class="section-title">Recent Toxic Messages</h2>
+            <div class="messages-list" id="messages-list">
+                <div class="loading">Loading...</div>
+            </div>
+        </div>
+        </div>
+    </div>
+    
+    <script src="config.js"></script>
+    <script src="site-bootstrap.js"></script>
+    <script src="dashboard.js"></script>
+</body>
+</html>

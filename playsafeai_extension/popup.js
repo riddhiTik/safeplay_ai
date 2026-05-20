@@ -1,5 +1,5 @@
-// SentryPlus AI Popup JavaScript
-console.log('[SentryPlusAI Popup] Script loaded');
+// SentryPulse AI Popup JavaScript
+console.log('[SentryPulseAI Popup] Script loaded');
 
 // Supabase configuration from config.js
 const SUPABASE_URL = CONFIG.SUPABASE_URL;
@@ -50,10 +50,10 @@ async function ensureMonitoringInjectedIntoActiveTab() {
                     target: { tabId: tab.id },
                     files: INJECT_SCRIPT_FILES
                 });
-                console.log('[SentryPlusAI Popup] Injected monitoring scripts into active tab:', tab.id);
+                console.log('[SentryPulseAI Popup] Injected monitoring scripts into active tab:', tab.id);
                 resolve(true);
             } catch (error) {
-                console.warn('[SentryPlusAI Popup] Could not inject monitoring scripts:', error && error.message ? error.message : error);
+                console.warn('[SentryPulseAI Popup] Could not inject monitoring scripts:', error && error.message ? error.message : error);
                 resolve(false);
             }
         });
@@ -101,7 +101,7 @@ async function ensureVisitorId() {
                 }
                 resolve(visitorId);
             } catch (e) {
-                console.error('[SentryPlusAI Popup] FingerprintJS error:', e);
+                console.error('[SentryPulseAI Popup] FingerprintJS error:', e);
                 resolve(null);
             }
         });
@@ -137,15 +137,15 @@ function requestStats() {
                 if (response && response.data) {
                     currentStats = response.data;
                     updateDisplay();
-                    console.log('[SentryPlusAI Popup] Got stats from content script:', currentStats);
+                    console.log('[SentryPulseAI Popup] Got stats from content script:', currentStats);
                 } else {
-                    console.log('[SentryPlusAI Popup] No response from content script, trying background');
+                    console.log('[SentryPulseAI Popup] No response from content script, trying background');
                     // Fallback to background script
                     chrome.runtime.sendMessage({type: 'GET_STATS'}, function(bgResponse) {
                         if (bgResponse && bgResponse.data) {
                             currentStats = bgResponse.data;
                             updateDisplay();
-                            console.log('[SentryPlusAI Popup] Got stats from background:', currentStats);
+                            console.log('[SentryPulseAI Popup] Got stats from background:', currentStats);
                         }
                     });
                 }
@@ -201,7 +201,7 @@ async function fetchUserStats() {
             currentStats = { incidentsToday, pagesScanned, isGamePage: true };
             updateDisplay();
         } catch (error) {
-            console.error('[SentryPlusAI Popup] Error fetching user stats:', error);
+            console.error('[SentryPulseAI Popup] Error fetching user stats:', error);
             currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
             updateDisplay();
         }
@@ -233,7 +233,7 @@ async function fetchUserStats() {
         currentStats = { incidentsToday: todayMessages.length, pagesScanned: list.length, isGamePage: true };
         updateDisplay();
     } catch (error) {
-        console.error('[SentryPlusAI Popup] Error fetching anonymous stats:', error);
+        console.error('[SentryPulseAI Popup] Error fetching anonymous stats:', error);
         currentStats = { pagesScanned: 0, incidentsToday: 0, isGamePage: true };
         updateDisplay();
     }
@@ -361,7 +361,7 @@ async function signUp(email, password) {
         }
         return { success: false, error: 'Signup failed. Please try again.' };
     } catch (error) {
-        console.error('[SentryPlusAI Popup] Signup error:', error);
+        console.error('[SentryPulseAI Popup] Signup error:', error);
         return { success: false, error: error.message };
     }
 }
@@ -383,7 +383,7 @@ async function requestPasswordReset(email) {
         }
         return { success: true };
     } catch (error) {
-        console.error('[SentryPlusAI Popup] Password reset error:', error);
+        console.error('[SentryPulseAI Popup] Password reset error:', error);
         return { success: false, error: error.message };
     }
 }
@@ -422,7 +422,7 @@ async function signIn(email, password) {
         }
         return { success: false, error: 'Login failed. Please try again.' };
     } catch (error) {
-        console.error('[SentryPlusAI Popup] Login error:', error);
+        console.error('[SentryPulseAI Popup] Login error:', error);
         return { success: false, error: error.message };
     }
 }
@@ -501,7 +501,7 @@ async function signInWithGoogle() {
                     await saveAuthState(authToken, currentUser, refreshToken, expiresAt);
                     return resolve({ success: true, user: currentUser });
                 } catch (e) {
-                    console.error('[SentryPlusAI Popup] Google OAuth error:', e);
+                    console.error('[SentryPulseAI Popup] Google OAuth error:', e);
                     return resolve({ success: false, error: e.message || 'Failed to complete sign-in.' });
                 }
             }
@@ -522,7 +522,7 @@ async function signOut() {
             });
         }
     } catch (error) {
-        console.error('[SentryPlusAI Popup] Logout error:', error);
+        console.error('[SentryPulseAI Popup] Logout error:', error);
     } finally {
         authToken = null;
         currentUser = null;
@@ -612,13 +612,13 @@ async function refreshAuthToken(refreshToken) {
             const expiresAt = Date.now() + (365 * 24 * 60 * 60 * 1000); // 1 year from now
             
             await saveAuthState(authToken, currentUser, newRefreshToken, expiresAt);
-            console.log('[SentryPlusAI Popup] Token refreshed successfully');
+            console.log('[SentryPulseAI Popup] Token refreshed successfully');
             return true;
         }
         
         return false;
     } catch (error) {
-        console.error('[SentryPlusAI Popup] Error refreshing token:', error);
+        console.error('[SentryPulseAI Popup] Error refreshing token:', error);
         return false;
     }
 }
@@ -656,7 +656,7 @@ async function getSubscriptionStatus() {
         const end = sub.current_period_end ? new Date(sub.current_period_end).getTime() : 0;
         return end > Date.now();
     } catch (e) {
-        console.error('[SentryPlusAI Popup] getSubscriptionStatus error:', e);
+        console.error('[SentryPulseAI Popup] getSubscriptionStatus error:', e);
         return false;
     }
 }
@@ -761,7 +761,7 @@ async function fetchSubscriptionPlans() {
         subscriptionPlans = (data.plans && Array.isArray(data.plans)) ? data.plans : [];
         return subscriptionPlans;
     } catch (e) {
-        console.error('[SentryPlusAI Popup] fetchSubscriptionPlans error:', e);
+        console.error('[SentryPulseAI Popup] fetchSubscriptionPlans error:', e);
         return [];
     }
 }
@@ -780,7 +780,7 @@ async function fetchUserPlan() {
         userPlan = data;
         return data;
     } catch (e) {
-        console.error('[SentryPlusAI Popup] fetchUserPlan error:', e);
+        console.error('[SentryPulseAI Popup] fetchUserPlan error:', e);
         return null;
     }
 }

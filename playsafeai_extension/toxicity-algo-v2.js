@@ -1,5 +1,5 @@
 /**
- * SafePlayAI / SentryPlus — Toxicity algorithm v2 (semantic, precision-first).
+ * SafePlayAI / SentryPulse — Toxicity algorithm v2 (semantic, precision-first).
  * Requires toxicity-engine.js (harm-intent layers). Exposes checkToxicityBatchV2.
  */
 (function (global) {
